@@ -1,0 +1,25 @@
+# RespCheck 内置规则 —— Apache Log4j2
+#
+# 字段说明：
+#   id          必填，唯一，同时作为显示名
+#   severity    可选，critical / high / medium / low / info，缺省按 medium 处理
+#   category    可选，injection / deserialization / fingerprint ...
+#   patterns    必填，命中正则，任一命中即命中
+#   description 可选，原样透传到输出
+#   excludes    可选，段级排除：该段内任意位置命中则该规则在此段不报
+#   targets     可选，限定扫描段，默认全部
+#   tags        可选，key:value 形式，原样透传到输出
+#
+version: 1
+
+rules:
+  - id: RC-JVM-LOG4J-JNDI
+    severity: critical
+    category: injection
+    description: '检测 ${jndi:...} 查找表达式，命中通常意味着 Log4j2 JNDI 注入可利用'
+    tags: ["cve:CVE-2021-44228", "cve:CVE-2021-45046", "cwe:CWE-917"]
+    targets: ["request.headers", "request.body", "response.headers", "response.body"]
+    patterns:
+      - '\$\{jndi:(?:ldap|ldaps|rmi|dns|iiop|nis|corba)://[^}\s]+'
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'

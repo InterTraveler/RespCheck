@@ -1,0 +1,61 @@
+# RespCheck 内置规则 —— Alibaba Fastjson
+#
+# 字段说明：
+#   id          必填，唯一，同时作为显示名
+#   severity    可选，critical / high / medium / low / info，缺省按 medium 处理
+#   category    可选，injection / deserialization / fingerprint / version / exposure ...
+#   patterns    必填，命中正则，任一命中即命中
+#   description 可选，原样透传到输出
+#   excludes    可选，段级排除：该段内任意位置命中则该规则在此段不报
+#   targets     可选，限定扫描段，默认全部
+#   tags        可选，key:value 形式，原样透传到输出
+#
+# Fastjson 的根因只有一个：反序列化时会拿 JSON 里的 @type 当类名去实例化。
+# 因此判定重心就是「报文里出现了 @type 指向危险类」。
+#
+# 参考：https://github.com/vulhub/vulhub/tree/master/fastjson
+#
+version: 1
+
+rules:
+  # autoType 直接实例化 JdbcRowSetImpl，配合 dataSourceName 触发 JNDI 查找。
+  - id: RC-FASTJSON-AUTOTYPE-JNDI
+    severity: critical
+    category: deserialization
+    description: '请求体出现 Fastjson autoType 指向 com.sun.rowset.JdbcRowSetImpl，该类会在实例化时触发 JNDI 查找，配合 dataSourceName 即可造成远程代码执行'
+    tags: ["cve:CVE-2017-18349", "cwe:CWE-502", "product:fastjson", "method:payload"]
+    targets: ["request.body", "response.body"]
+    patterns:
+      - '(?i)"@type"\s*:\s*"com\.sun\.rowset\.JdbcRowSetImpl"'
+
+  # 1.2.47 起加了白名单，但用 java.lang.Class 包装即可绕过。
+  - id: RC-FASTJSON-AUTOTYPE-BYPASS
+    severity: critical
+    category: deserialization
+    description: '请求体出现 Fastjson 的 java.lang.Class 包装写法（@type 与 val 成对出现），这是绕过 Fastjson autoType 白名单的常见构造，会实例化任意类'
+    tags: ["cve:CVE-2017-18349", "cwe:CWE-502", "product:fastjson", "method:payload"]
+    targets: ["request.body", "response.body"]
+    patterns:
+      - '(?i)"@type"\s*:\s*"java\.lang\.Class"\s*,\s*"val"\s*:\s*"[^"]+"'
+
+  # 1.2.83 可用 jar: 协议把远端 JAR 当类加载，autoType 关闭也能利用。
+  - id: RC-FASTJSON-JAR-PROTOCOL
+    severity: critical
+    category: deserialization
+    description: '请求体出现以 jar: 协议作为 @type 的构造，Fastjson 在校验类名前会先用它去取资源，从而加载远端或本地 JAR 触发代码执行'
+    tags: ["cve:CVE-2022-25845", "cwe:CWE-502", "product:fastjson", "method:payload"]
+    targets: ["request.body", "response.body"]
+    patterns:
+      - '(?i)"@type"\s*:\s*"jar:(?:http|https|file):'
+
+  # 无论用哪种链，落到 JNDI 的那一步长这样。
+  - id: RC-FASTJSON-JNDI-DATASOURCE
+    severity: critical
+    category: deserialization
+    description: '报文出现指向远程 JNDI 地址的 dataSourceName 字段，服务端解析该字段时会发起 RMI/LDAP 连接，从而被攻击者接管'
+    tags: ["cwe:CWE-502", "cwe:CWE-917", "product:fastjson", "method:payload"]
+    targets: ["request.body", "response.body"]
+    patterns:
+      - '(?i)"dataSourceName"\s*:\s*"(?:rmi|ldap|ldaps|iiop|dns)://'
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'

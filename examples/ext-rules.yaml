@@ -1,0 +1,40 @@
+# RespCheck 外部规则示例
+#
+# 用法：
+#   RespCheck.scan(req, res, "examples/ext-rules.yaml")   // 单文件
+#   RespCheck.scan(req, res, "examples/rules/")          // 目录内所有 *.yaml 合并
+#
+# 同 id 时做字段级合并：外部只写要改的字段，其余沿用内置规则；
+# 写了 patterns 就是整段替换（不是追加）。
+#
+version: 1
+
+rules:
+  # 1) 覆盖内置规则
+  # 只换 patterns，severity / category / description / tags / targets 全部继承内置
+  - id: RC-JVM-LOG4J-JNDI
+    patterns:
+      - '\$\{jndi:(?:ldap|ldaps|rmi|dns|iiop|nis|corba|java)://[^}\s]+'
+
+  # 2) 新增规则
+  - id: RC-CUSTOM-TRACEID-LEAK
+    severity: medium
+    category: exposure
+    description: '响应体回显内部链路 TraceId，可用于关联内网其它请求'
+    tags: ["cwe:CWE-200"]
+    targets: ["response.body"]
+    patterns:
+      - '"traceId"\s*:\s*"[0-9a-f]{32}"'
+      - '(?i)\bX-Request-Id\s*:\s*[0-9a-f]{32}\b'
+    excludes:
+      - '(?i)\b(?:mock|test|demo)\b'
+
+  # 3) 新增规则：调试端点暴露
+  - id: RC-CUSTOM-DEBUG-ENDPOINT
+    severity: low
+    category: misconfig
+    description: '请求携带调试令牌头，指向内部调试端点'
+    tags: ["ref:https://wiki.internal/sec/debug-endpoint-policy"]
+    targets: ["request.headers"]
+    patterns:
+      - '(?im)^X-Debug-Token\s*:'

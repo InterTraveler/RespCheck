@@ -1,0 +1,172 @@
+# RespCheck 内置规则 —— 管理平台与开发工具
+#
+# 覆盖：Grafana / Confluence / Kibana / Mongo Express / Adminer / Gitea / Webmin
+#       / Jupyter Notebook / CraftCMS / Drupal / Joomla
+#
+# 字段说明：
+#   id          必填，唯一，同时作为显示名
+#   severity    可选，critical / high / medium / low / info，缺省按 medium 处理
+#   category    可选，injection / deserialization / fingerprint / version / exposure ...
+#   patterns    必填，命中正则，任一命中即命中
+#   description 可选，原样透传到输出
+#   excludes    可选，段级排除：该段内任意位置命中则该规则在此段不报
+#   targets     可选，限定扫描段，默认全部
+#   tags        可选，key:value 形式，原样透传到输出
+#
+# 这一组共性：管理台面或开发工具被放到线上，要么可直接执行命令，
+# 要么能把模板/表达式/查询打通到代码执行。
+#
+# 参考：https://github.com/vulhub/vulhub
+#
+version: 1
+
+rules:
+  # ============ Grafana ============
+
+  - id: RC-GRAFANA-PLUGIN-TRAVERSAL
+    severity: high
+    category: exposure
+    description: '请求路径中出现插件目录加目录穿越的组合，Grafana 的插件静态资源接口会据此读取服务器上的任意文件（CVE-2021-43798）'
+    tags: ["cve:CVE-2021-43798", "cwe:CWE-22", "product:grafana", "method:payload"]
+    targets: ["request.headers"]
+    patterns:
+      - '(?i)/public/plugins/[a-z0-9_-]+/\.\./\.\./'
+
+  - id: RC-GRAFANA-DS-QUERY-READBLOB
+    severity: critical
+    category: injection
+    description: 'Grafana 数据源查询接口中出现 read_blob 调用，DuckDB 的该函数可读取服务器上的任意文件并随查询结果返回（CVE-2024-9264）'
+    tags: ["cve:CVE-2024-9264", "cwe:CWE-22", "product:grafana", "method:payload"]
+    targets: ["request.headers", "request.body"]
+    patterns:
+      - '(?i)read_blob\('
+      - '(?i)/api/ds/query\?ds_type=__expr__'
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
+
+  # ============ Confluence ============
+
+  - id: RC-CONFLUENCE-OGNL
+    severity: critical
+    category: injection
+    description: '请求访问 Confluence 的页面变量处理接口，或参数中出现 Atlassian 编码后的 OGNL 表达式，命中即意味着可未授权执行任意代码（CVE-2021-26084）'
+    tags: ["cve:CVE-2021-26084", "cwe:CWE-917", "product:confluence", "method:payload"]
+    targets: ["request.headers"]
+    patterns:
+      - '(?i)/pages/(?:doenterpagevariables|createpage-entervariables)\.action'
+      - '(?i)%5cu0027%2b%7b'
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
+
+  # ============ Kibana ============
+
+  - id: RC-KIBANA-CONSOLE-INCLUDE
+    severity: critical
+    category: inclusion
+    description: '请求访问 Kibana 控制台的 api_server 接口且 apis 参数带目录穿越，Kibana 会把该路径当脚本包含执行（CVE-2018-17246）'
+    tags: ["cve:CVE-2018-17246", "cwe:CWE-98", "product:kibana", "method:payload"]
+    targets: ["request.headers"]
+    patterns:
+      - '(?i)/api/console/api_server'
+      - '(?i)apis=\.\./\.\./'
+
+  # ============ Mongo Express ============
+
+  - id: RC-MONGOEXPRESS-NOEXEC
+    severity: critical
+    category: injection
+    description: '请求中出现绕过 NoSQL 过滤的构造子表达式，Mongo Express 会把它交给 Node 求值，可执行任意系统命令（CVE-2019-10758）'
+    tags: ["cve:CVE-2019-10758", "cwe:CWE-94", "product:mongo-express", "method:payload"]
+    targets: ["request.body"]
+    patterns:
+      - '(?i)this\.constructor\.constructor\('
+      - '(?i)/checkValid'
+
+  # ============ Adminer ============
+
+  - id: RC-ADMINER-CONSOLE-EXPOSED
+    severity: medium
+    category: exposure
+    description: 'Adminer 数据库管理页可访问，Adminer 本身即数据库客户端，暴露后可直接读写后端数据源'
+    tags: ["cwe:CWE-306", "product:adminer", "method:exposure"]
+    targets: ["response.body"]
+    patterns:
+      - '(?i)<title>Adminer</title>'
+
+  # ============ Gitea ============
+
+  - id: RC-GITEA-LFS-PATH-TRAVERSAL
+    severity: high
+    category: exposure
+    description: '请求访问 Gitea 的 Git LFS 对象接口且对象标识带目录穿越，Gitea 会据此读取服务器上的任意文件'
+    tags: ["cwe:CWE-22", "product:gitea", "method:payload"]
+    targets: ["request.headers", "request.body"]
+    patterns:
+      - '(?i)/info/lfs/objects'
+      - '(?i)"Oid"\s*:\s*"[^"]*\.\./'
+
+  # ============ Webmin ============
+
+  - id: RC-WEBMIN-COMMAND-INJECTION
+    severity: critical
+    category: injection
+    description: '请求访问 Webmin 的改密接口且参数中带管道符，Webmin 会把该参数拼进 shell 命令，造成命令注入（CVE-2019-15107）'
+    tags: ["cve:CVE-2019-15107", "cwe:CWE-78", "product:webmin", "method:payload"]
+    targets: ["request.headers", "request.body"]
+    patterns:
+      - '(?i)/password_change\.cgi'
+      - '(?i)old=[^&\s]{0,64}\|'
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
+
+  # ============ Jupyter Notebook ============
+
+  - id: RC-JUPYTER-KERNEL-RCE
+    severity: critical
+    category: injection
+    description: '请求创建 Jupyter 内核时带自定义 name 参数，Notebook 会把该名字当命令执行，未开启鉴权的实例可直接 RCE'
+    tags: ["cwe:CWE-78", "product:jupyter", "method:payload"]
+    targets: ["request.headers"]
+    patterns:
+      - '(?i)/api/kernels\?[^&\s]*name='
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
+
+  # ============ CraftCMS ============
+
+  - id: RC-CRAFTCMS-OBJECT-INJECTION
+    severity: critical
+    category: injection
+    description: '请求访问 CraftCMS 的条件渲染接口且内容中带有 PHP 代码，攻击者可借此注入对象并触发代码执行（CVE-2023-41892）'
+    tags: ["cve:CVE-2023-41892", "cwe:CWE-502", "product:craftcms", "method:payload"]
+    targets: ["request.headers", "request.body"]
+    patterns:
+      - '(?i)/index\.php\?action=conditions/render'
+      - '(?i)__halt_compiler\(\)'
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
+
+  # ============ Drupal ============
+
+  - id: RC-DRUPAL-RCE
+    severity: critical
+    category: injection
+    description: '请求中出现 Drupal 表单渲染数组的 post_render 注入点，可通过该数组调用任意函数执行命令（CVE-2018-7600）'
+    tags: ["cve:CVE-2018-7600", "cwe:CWE-94", "product:drupal", "method:payload"]
+    targets: ["request.headers", "request.body"]
+    patterns:
+      - '(?i)mail\[#post_render\]\[\]=exec'
+      - '(?i)element_parents=account/mail/%23value'
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
+
+  # ============ Joomla ============
+
+  - id: RC-JOOMLA-CONFIG-EXPOSED
+    severity: critical
+    category: exposure
+    description: '请求访问 Joomla REST API 的配置或用户接口并带上 public=true，属性覆盖会让权限校验失效，直接泄露数据库口令与用户信息（CVE-2023-23752）'
+    tags: ["cve:CVE-2023-23752", "cwe:CWE-200", "product:joomla", "method:payload"]
+    targets: ["request.headers"]
+    patterns:
+      - '(?i)/api/index\.php/v1/(?:config/application|users)\?public=true'

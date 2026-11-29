@@ -1,0 +1,71 @@
+# RespCheck 内置规则 —— PHP
+#
+# 字段说明：
+#   id          必填，唯一，同时作为显示名
+#   severity    可选，critical / high / medium / low / info，缺省按 medium 处理
+#   category    可选，injection / deserialization / fingerprint / version / exposure ...
+#   patterns    必填，命中正则，任一命中即命中
+#   description 可选，原样透传到输出
+#   excludes    可选，段级排除：该段内任意位置命中则该规则在此段不报
+#   targets     可选，限定扫描段，默认全部
+#   tags        可选，key:value 形式，原样透传到输出
+#
+# 参考：
+#   https://github.com/vulhub/vulhub/tree/master/php
+#   https://github.com/vulhub/vulhub/tree/master/phpunit
+#
+version: 1
+
+rules:
+  # CVE-2012-1823：查询串里的 CGI 参数被当成 PHP 启动参数。
+  - id: RC-PHP-CGI-QUERY-STRING-RCE
+    severity: critical
+    category: injection
+    description: '查询串中出现 auto_prepend_file=php://input，PHP-CGI 会把查询串当作启动参数，从而自动包含请求体实现任意代码执行（CVE-2012-1823）'
+    tags: ["cve:CVE-2012-1823", "cwe:CWE-78", "product:php", "method:payload"]
+    targets: ["request.headers"]
+    patterns:
+      - '(?i)auto_prepend_file(?:%3d|=)php(?:%3a|:)//input'
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
+
+  # CVE-2012-1823 的另一面：-s 直接把源码吐出来。
+  - id: RC-PHP-CGI-SOURCE-LEAK
+    severity: medium
+    category: exposure
+    description: '查询串中出现 -s 参数，PHP-CGI 会把脚本源码原样输出，可直接读到应用源码与配置（CVE-2012-1823）'
+    tags: ["cve:CVE-2012-1823", "cwe:CWE-200", "product:php", "method:exposure"]
+    targets: ["request.headers"]
+    patterns:
+      - '(?i)\?\-s(?:[&\s]|$)'
+
+  # CVE-2024-4577：Windows 下用软连字符绕过参数注入检查。
+  - id: RC-PHP-8-1-BACKDOOR
+    severity: critical
+    category: injection
+    description: '查询串中出现 %ADd+ 参数序列，这是 CVE-2024-4577 中 PHP-CGI 参数注入后门的特征，可执行任意 PHP 代码'
+    tags: ["cve:CVE-2024-4577", "cwe:CWE-78", "product:php", "method:payload"]
+    targets: ["request.headers"]
+    patterns:
+      - '(?i)%add\+'
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
+
+  # PHPUnit 的 eval-stdin.php 曾被大量项目误留在生产环境。
+  - id: RC-PHPUNIT-EVAL-STDIN
+    severity: critical
+    category: injection
+    description: '请求访问 PHPUnit 的 eval-stdin.php 夹具文件，该文件会把请求体当 PHP 代码执行，误留在生产环境即可直接 RCE（CVE-2017-9841）'
+    tags: ["cve:CVE-2017-9841", "cwe:CWE-94", "product:phpunit", "method:payload"]
+    targets: ["request.headers"]
+    patterns:
+      - '(?i)/vendor/phpunit/phpunit/src/Util/PHP/eval-stdin\.php'
+
+  - id: RC-PHP-XXE
+    severity: high
+    category: exposure
+    description: '报文出现引用外部实体的 XML 声明，解析该 XML 的组件会读取本地文件或访问内网地址'
+    tags: ["cwe:CWE-611", "product:php", "method:payload"]
+    targets: ["request.body", "response.body"]
+    patterns:
+      - '(?i)<!ENTITY\s+\S{1,64}\s+(?:SYSTEM|PUBLIC)'

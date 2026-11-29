@@ -1,0 +1,116 @@
+# RespCheck 内置规则 —— Spring / Spring Cloud
+#
+# 字段说明：
+#   id          必填，唯一，同时作为显示名
+#   severity    可选，critical / high / medium / low / info，缺省按 medium 处理
+#   category    可选，injection / deserialization / fingerprint / version / exposure ...
+#   patterns    必填，命中正则，任一命中即命中
+#   description 可选，原样透传到输出
+#   excludes    可选，段级排除：该段内任意位置命中则该规则在此段不报
+#   targets     可选，限定扫描段，默认全部
+#   tags        可选，key:value 形式，原样透传到输出
+#
+# 判定分三类：
+#   1. 管理端点 —— Actuator 端点被访问，且端点内容确实是敏感配置
+#   2. 利用载荷 —— 出现在报文里的 SpEL / 路径穿越特征
+#   3. 配置回显 —— 响应里出现本不该外露的配置项与凭据
+#
+version: 1
+
+rules:
+  # ============ Spring Boot Actuator ============
+
+  # /actuator/env 会把环境变量与配置项整体吐出来，是最常被利用的入口。
+  - id: RC-SPRING-ACTUATOR-ENV
+    severity: critical
+    category: exposure
+    description: 'Spring Boot Actuator 的 /actuator/env 端点可访问或已返回环境配置内容，配置项中通常包含数据库地址、账号与口令'
+    tags: ["cwe:CWE-200", "cwe:CWE-215", "product:spring-boot", "method:exposure"]
+    targets: ["request.headers", "response.body"]
+    patterns:
+      - '(?im)^(?:GET|POST)\s+\S*/actuator/env\b'
+      - '(?i)"activeProfiles"\s*:\s*\['
+      - '(?i)"propertySources"\s*:\s*\['
+      - '(?i)"systemProperties"\s*:\s*\{'
+
+  # heapdump 是进程内存快照，口令、会话令牌、私钥都可能落在里面。
+  - id: RC-SPRING-ACTUATOR-HEAPDUMP
+    severity: critical
+    category: exposure
+    description: 'Spring Boot Actuator 的 /actuator/heapdump 端点可访问，堆快照会包含口令、会话令牌等内存中的敏感数据'
+    tags: ["cwe:CWE-200", "cwe:CWE-312", "product:spring-boot", "method:exposure"]
+    targets: ["request.headers", "response.headers", "response.body"]
+    patterns:
+      - '(?i)/actuator/heapdump'
+
+  # 除 env / heapdump 之外的其它管理端点，统一按高危暴露处理。
+  - id: RC-SPRING-ACTUATOR-ENDPOINT
+    severity: high
+    category: exposure
+    description: '请求或响应中出现 Spring Boot Actuator 管理端点路径，除 env/heapdump 外的端点同样会泄露内部结构、线程栈、配置项与任务调度信息'
+    tags: ["cwe:CWE-200", "product:spring-boot", "method:exposure"]
+    targets: ["request.headers", "response.headers", "response.body"]
+    patterns:
+      - '(?i)/actuator/(?:configprops|beans|mappings|threaddump|loggers|metrics|prometheus|startup|conditions|scheduledtasks|httptrace|shutdown|caches|auditevents|flyway|liquibase|sessions)\b'
+
+  # 配置回显里出现具体凭据条目，危害远高于「端点存在」本身。
+  - id: RC-SPRING-ACTUATOR-SECRET
+    severity: critical
+    category: credentials
+    description: '响应中出现 Actuator 配置回显的敏感条目，含数据源口令、Redis 口令、注册中心口令或全部端点开放开关'
+    tags: ["cwe:CWE-522", "cwe:CWE-200", "product:spring-boot", "method:credential-leak"]
+    targets: ["response.body"]
+    patterns:
+      - '(?i)"(?:spring\.datasource\.password|spring\.redis\.password|eureka\.password|server\.ssl\.key-store-password)"\s*:\s*"[^\s"]{1,}"'
+      - '(?i)"management\.endpoints\.web\.exposure\.include"\s*:\s*"\*"'
+
+  # ============ Spring Framework / Spring Cloud 利用载荷 ============
+
+  # Spring4Shell：改写 Tomcat AccessLogValve 的日志模式，落地 JSP。
+  - id: RC-SPRING-4SHELL
+    severity: critical
+    category: injection
+    description: '报文出现 class.module.classLoader 链，符合 Spring4Shell（CVE-2022-22965）的 SpEL 利用特征，可通过数据绑定改写 Tomcat 日志配置落地可执行文件'
+    tags: ["cve:CVE-2022-22965", "cwe:CWE-917", "product:spring-framework", "method:payload"]
+    targets: ["request.headers", "request.body", "response.body"]
+    patterns:
+      - '(?i)class\.module\.classLoader(?:\.resources\.context\.parent\.pipeline)?'
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
+
+  # Spring Cloud Function：通过 routing-expression 头传入 SpEL。
+  - id: RC-SPRING-CLOUD-FUNCTION-SPEL
+    severity: critical
+    category: injection
+    description: '报文出现 Spring Cloud Function 的 routing-expression 头或直接调用 Runtime 的 SpEL 表达式，符合 CVE-2022-22963 的 SpEL 注入特征'
+    tags: ["cve:CVE-2022-22963", "cwe:CWE-917", "product:spring-cloud-function", "method:payload"]
+    targets: ["request.headers", "request.body", "response.body"]
+    patterns:
+      - '(?i)spring\.cloud\.function\.routing-expression'
+      - '(?i)(?<![#{])T\(java\.lang\.Runtime\)\.getRuntime\(\)\.exec'
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
+
+  # Spring Cloud Gateway：通过新建路由把 SpEL 写进路由参数。
+  - id: RC-SPRING-CLOUD-GATEWAY-ROUTE
+    severity: critical
+    category: injection
+    description: '报文出现 Gateway 路由管理端点或路由参数中的 SpEL 模板，符合 CVE-2022-22947 的路由注入特征'
+    tags: ["cve:CVE-2022-22947", "cwe:CWE-917", "product:spring-cloud-gateway", "method:payload"]
+    targets: ["request.headers", "request.body", "response.body"]
+    patterns:
+      - '(?im)^(?:POST|PUT)\s+\S*/actuator/gateway/routes'
+      - '(?i)#\{T\('
+      - '(?i)"_genkey_\d+"'
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
+
+  # Spring Cloud Config Server：..;/ 绕过路径归一化读取目录外文件。
+  - id: RC-SPRING-CLOUD-CONFIG-PATH-TRAVERSAL
+    severity: critical
+    category: exposure
+    description: '路径中出现 ..;/ 形式的路径穿越片段，符合 Spring Cloud Config Server 目录穿越（CVE-2020-5410、CVE-2019-3798）的利用特征'
+    tags: ["cve:CVE-2020-5410", "cve:CVE-2019-3798", "cwe:CWE-22", "product:spring-cloud-config", "method:payload"]
+    targets: ["request.headers", "request.body", "response.body"]
+    patterns:
+      - '(?i)\.\.(?:;|%3b)/'

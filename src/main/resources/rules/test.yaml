@@ -1,0 +1,63 @@
+# RespCheck 内置规则 —— 测试夹具
+#
+# 供 RespCheckTest 使用：报文中写 "hello world" 这类普通文本就能命中，
+# 不需要真实漏洞载荷。
+#
+# 注意：
+#   1. 本文件会随内置规则一起生效，正式使用前建议删除；
+#   2. id 统一以 RC-TEST- 开头、category 统一为 test，误报时可一眼识别；
+#   3. pattern 刻意用日常词汇，便于人工阅读，不追求真实漏洞特征。
+
+version: 1
+
+rules:
+  # 通用规则：不限定 targets，四个扫描段都查
+  - id: RC-TEST-HELLO-WORLD
+    severity: low
+    category: test
+    description: '命中 hello world，用于验证扫描段切分与命中次数'
+    tags: ["test:hello-world"]
+    patterns:
+      - 'hello\s+world'
+
+  # 不限定 targets 且带排除：用于验证 exclude 只作用于命中所在的那一段
+  - id: RC-TEST-EXCLUDE-SCOPED
+    severity: medium
+    category: test
+    description: '命中 debug-mode；同一段出现 waf blocked 时不报'
+    tags: ["test:exclude-scope"]
+    patterns:
+      - 'debug-mode'
+    excludes:
+      - 'waf blocked'
+
+  # 只查请求头
+  - id: RC-TEST-REQUEST-HEADER
+    severity: info
+    category: test
+    description: '命中请求头里的 X-Debug-Token，用于验证 targets 限定'
+    tags: ["test:targets"]
+    targets: ["request.headers"]
+    patterns:
+      - 'X-Debug-Token'
+
+  # 只查响应体，且带段级排除
+  - id: RC-TEST-RESPONSE-BODY-EXCLUDE
+    severity: info
+    category: test
+    description: '命中响应体里的 debug-flag；同一段出现 waf blocked 时不报'
+    tags: ["test:exclude"]
+    targets: ["response.body"]
+    patterns:
+      - 'debug-flag'
+    excludes:
+      - 'waf blocked'
+
+  # 超长匹配，用于验证 match 被截断到 500 字符
+  - id: RC-TEST-LONG-MATCH
+    severity: info
+    category: test
+    description: '命中一长串 x，用于验证 match 截断'
+    tags: ["test:truncate"]
+    patterns:
+      - 'x{600}'

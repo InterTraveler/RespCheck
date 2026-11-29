@@ -1,0 +1,64 @@
+# RespCheck 内置规则 —— Oracle WebLogic Server
+#
+# 字段说明：
+#   id          必填，唯一，同时作为显示名
+#   severity    可选，critical / high / medium / low / info，缺省按 medium 处理
+#   category    可选，injection / deserialization / fingerprint / version / exposure ...
+#   patterns    必填，命中正则，任一命中即命中
+#   description 可选，原样透传到输出
+#   excludes    可选，段级排除：该段内任意位置命中则该规则在此段不报
+#   targets     可选，限定扫描段，默认全部
+#   tags        可选，key:value 形式，原样透传到输出
+#
+# WebLogic 的高危面集中在两处：
+#   1. wls-wsat 组件用 XMLDecoder 解析用户 XML，直接反序列化
+#   2. 管理控制台存在未授权访问与 handle 参数远程执行
+#
+# 参考：https://github.com/vulhub/vulhub/tree/master/weblogic
+#
+version: 1
+
+rules:
+  # CVE-2017-10271：wls-wsat 的 XMLDecoder 反序列化。
+  - id: RC-WEBLOGIC-WLS-WSAT-XMLDECODER
+    severity: critical
+    category: deserialization
+    description: '报文出现 XMLDecoder 声明，WebLogic 的 wls-wsat 组件会用 XMLDecoder 解析该内容，攻击者可借此实例化任意类并执行系统命令（CVE-2017-10271）'
+    tags: ["cve:CVE-2017-10271", "cwe:CWE-502", "product:weblogic", "method:payload"]
+    targets: ["request.body"]
+    patterns:
+      - '(?i)class="java\.beans\.XMLDecoder"'
+
+  # CVE-2020-14882：控制台路径穿越，未授权即可访问管理后台。
+  - id: RC-WEBLOGIC-CONSOLE-AUTH-BYPASS
+    severity: high
+    category: authentication
+    description: '请求路径中出现控制台的编码路径穿越片段，WebLogic 会据此放行未授权访问管理后台页面（CVE-2020-14882）'
+    tags: ["cve:CVE-2020-14882", "cwe:CWE-22", "product:weblogic", "method:payload"]
+    targets: ["request.headers"]
+    patterns:
+      - '(?i)/console/css/%252e%252e%252fconsole\.portal'
+      - '(?i)/console/css/%2e%2e%2fconsole\.portal'
+
+  # CVE-2020-14883：控制台 handle 参数执行任意代码。
+  - id: RC-WEBLOGIC-CONSOLE-HANDLE-RCE
+    severity: critical
+    category: injection
+    description: '请求参数 handle 指向 ShellSession 或 FileSystemXmlApplicationContext，WebLogic 控制台会实例化该类并执行其中的命令（CVE-2020-14883）'
+    tags: ["cve:CVE-2020-14883", "cwe:CWE-917", "product:weblogic", "method:payload"]
+    targets: ["request.headers"]
+    patterns:
+      - '(?i)handle=com\.tangosol\.coherence\.mvel2\.sh\.ShellSession\('
+      - '(?i)handle=com\.bea\.core\.repackaged\.springframework\.context\.support\.FileSystemXmlApplicationContext\('
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
+
+  # CVE-2018-2894：Web 服务测试页可上传文件并落盘到可访问的静态目录。
+  - id: RC-WEBLOGIC-UTC-FILE-UPLOAD
+    severity: high
+    category: exposure
+    description: '请求路径指向 WebLogic Web 服务测试页的配置文件或上传目录，该页面可上传文件并写入可访问的静态目录，等同于落地 Webshell（CVE-2018-2894）'
+    tags: ["cve:CVE-2018-2894", "cwe:CWE-434", "product:weblogic", "method:exposure"]
+    targets: ["request.headers"]
+    patterns:
+      - '(?i)/ws_utc/(?:config\.do|css/config/keystore/)'

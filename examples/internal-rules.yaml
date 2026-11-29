@@ -1,0 +1,65 @@
+# RespCheck 外部规则示例 —— 企业内网基线规则集
+#
+# 用法：
+#   RespCheck.scan(req, res, "examples/internal-rules.yaml")   // 只用这一份
+#   RespCheck.scan(req, res, "examples/")                      // 与同目录其它 *.yaml 合并
+#
+# ext-rules.yaml 演示的是「通用写法 + 覆盖内置规则」；
+# 这一份演示的是「一套完整的内部基线」：多条规则、多个 targets、段级 excludes、
+# 以及「不写 targets = 四个扫描段全扫」的默认行为。
+#
+# 规则 id 沿用 RC-<产品>-<检测点> 的命名习惯，前缀换成 INT 表示内部基线。
+
+version: 1
+
+rules:
+  # 1) 内网域名泄露：对外报文里带上内网主机名，等于给攻击者画了一张内网地图
+  - id: RC-INT-INTERNAL-HOSTNAME
+    severity: medium
+    category: exposure
+    description: '报文出现公司内网域名，内网主机名泄露后可被直接用于内网探测'
+    tags: ["cwe:CWE-200", "policy:internal-baseline"]
+    targets: ["request.headers", "request.body", "response.headers", "response.body"]
+    patterns:
+      - '(?i)\b[a-z0-9-]+\.(?:corp\.internal|intra\.corp|svc\.internal)\b'
+    excludes:
+      - '(?i)\b(?:localhost|example\.com)\b'   # 文档里的示例域名不算泄露
+
+  # 2) 员工工号回显：响应体里带出工号，可据此关联内部人员与组织架构
+  - id: RC-INT-EMPLOYEE-ID
+    severity: low
+    category: exposure
+    description: '响应体回显员工工号，可用于关联内部人员与组织架构信息'
+    tags: ["cwe:CWE-200", "policy:internal-baseline"]
+    targets: ["response.body"]
+    patterns:
+      - '"employeeId"\s*:\s*"E\d{5,}"'
+
+  # 3) 客户 ID 回显：请求体里出现同样格式时不算问题，所以只扫响应体
+  - id: RC-INT-CUSTOMER-ID
+    severity: low
+    category: exposure
+    description: '响应体回显客户 ID，配合其它接口可关联出客户身份'
+    tags: ["cwe:CWE-200", "policy:internal-baseline"]
+    targets: ["response.body"]
+    patterns:
+      - '"customerId"\s*:\s*"C\d{8}"'
+
+  # 4) 内部管理链路被调用：请求头带内部路由标记，说明这次调用走的是管理接口
+  - id: RC-INT-ADMIN-HEADER
+    severity: medium
+    category: misconfig
+    description: '请求头带内部路由标记，说明这次调用走的是内部管理链路，普通业务流量不该出现'
+    tags: ["cwe:CWE-284", "policy:internal-baseline"]
+    targets: ["request.headers"]
+    patterns:
+      - '(?im)^X-Internal-Route\s*:'
+
+  # 5) 非生产环境域名泄露：不写 targets，四个扫描段都查
+  - id: RC-INT-NON-PROD-HOST
+    severity: high
+    category: misconfig
+    description: '生产报文里出现 staging/dev 环境的内网域名，通常意味着测试环境被误发布或配置串了'
+    tags: ["cwe:CWE-16", "policy:internal-baseline"]
+    patterns:
+      - '(?i)\b[a-z0-9-]+\.(?:staging|dev|pre)\.(?:corp\.internal|intra\.corp)\b'

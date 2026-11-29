@@ -1,0 +1,107 @@
+# RespCheck 内置规则 —— Apache HTTP Server / Tomcat
+#
+# 字段说明：
+#   id          必填，唯一，同时作为显示名
+#   severity    可选，critical / high / medium / low / info，缺省按 medium 处理
+#   category    可选，injection / deserialization / fingerprint / version / exposure ...
+#   patterns    必填，命中正则，任一命中即命中
+#   description 可选，原样透传到输出
+#   excludes    可选，段级排除：该段内任意位置命中则该规则在此段不报
+#   targets     可选，限定扫描段，默认全部
+#   tags        可选，key:value 形式，原样透传到输出
+#
+# 判定分三类：
+#   1. 版本指纹 —— 响应头里的 Server 暴露出存在已知高危版本的组件
+#   2. 攻击痕迹 —— 请求行/请求体里出现针对该产品的已知利用载荷
+#   3. 结果证据 —— 响应体里出现本不该被读到的文件内容
+#
+version: 1
+
+rules:
+  # ============ Apache HTTP Server ============
+
+  # 2.4.49 / 2.4.50 存在路径穿越与远程代码执行，2.4.51 起修复。
+  - id: RC-APACHE-HTTPD-VULNERABLE-VERSION
+    severity: critical
+    category: version
+    description: 'Apache HTTP Server 2.4.49/2.4.50 版本指纹，这两个版本存在路径穿越与远程代码执行（CVE-2021-41773 修复不彻底，CVE-2021-42013 可绕过）'
+    tags: ["cve:CVE-2021-41773", "cve:CVE-2021-42013", "cwe:CWE-22", "product:apache-httpd"]
+    targets: ["response.headers"]
+    patterns:
+      - '(?i)\bApache/2\.4\.(?:49|50)\b'
+
+  # mod_status 默认只监听本机，一旦被反代暴露即可查看请求队列等内部状态。
+  - id: RC-APACHE-HTTPD-SERVER-STATUS
+    severity: medium
+    category: misconfig
+    description: 'Apache mod_status 的 /server-status 页面可访问，会暴露正在处理的请求、活跃连接与客户端地址等内部运行状态'
+    tags: ["cwe:CWE-200", "product:apache-httpd", "method:exposure"]
+    targets: ["request.headers", "response.body", "response.headers"]
+    patterns:
+      - '(?i)Apache Server Status for'
+      - '(?i)/server-status\b'
+
+  # Server 头泄露精确版本号，便于判断其它组件是否存在已知漏洞。
+  - id: RC-APACHE-HTTPD-SERVER-VERSION
+    severity: info
+    category: fingerprint
+    description: '响应头 Server 泄露 Apache HTTP Server 精确版本号'
+    tags: ["cwe:CWE-200", "product:apache-httpd", "method:fingerprint"]
+    targets: ["response.headers"]
+    patterns:
+      - '(?im)^Server:[ \t]*Apache/[0-9.]+'
+
+  # ============ Apache Tomcat ============
+
+  # Ghostcat：AJP 协议未默认校验，攻击者可直接读取 WEB-INF 下的文件。
+  - id: RC-TOMCAT-AJP-GHOSTCAT-REQUEST
+    severity: critical
+    category: exposure
+    description: '请求中出现针对 Apache Tomcat AJP 幽灵猫漏洞（CVE-2020-1938）的读取 WEB-INF/web.xml 的尝试，AJP 端口暴露时可直接读取任意本地文件'
+    tags: ["cve:CVE-2020-1938", "cwe:CWE-22", "product:tomcat", "method:request"]
+    targets: ["request.headers"]
+    patterns:
+      - '(?im)^(?:GET|POST|PUT|HEAD|DELETE|OPTIONS|PATCH)\s+\S*(?:WEB-INF/web\.xml|\?%3e)'
+
+  # 同一漏洞的另一种证据：文件确实被读出来了（语义不同，故拆成两条规则，用同一个 cve: tag 关联）。
+  - id: RC-TOMCAT-AJP-GHOSTCAT-FILE
+    severity: high
+    category: exposure
+    description: '响应体中出现 web.xml 的内容，说明 Tomcat 部署目录下的 WEB-INF 文件已被读取，可能进一步被用于获取数据库连接串等凭据'
+    tags: ["cve:CVE-2020-1938", "cwe:CWE-22", "product:tomcat", "method:file-read"]
+    targets: ["response.body"]
+    patterns:
+      - '(?i)<web-app[\s>]'
+      - '(?i)DOCTYPE\s+web-app'
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
+
+  # CVE-2025-24813：DefaultServlet 允许 PUT 写入时，配合路径穿越可落地 JSP 获得 RCE。
+  - id: RC-TOMCAT-PUT-PATH-TRAVERSAL
+    severity: critical
+    category: exposure
+    description: 'PUT 请求携带编码后的路径穿越片段并指向 webapps/WEB-INF，符合 Tomcat CVE-2025-24813 写入型利用的特征，可能落地可执行文件'
+    tags: ["cve:CVE-2025-24813", "cwe:CWE-22", "product:tomcat", "method:request"]
+    targets: ["request.headers"]
+    patterns:
+      - '(?im)^PUT\s+\S*%2f\S*(?:webapps|WEB-INF)'
+
+  # CVE-2020-9484：会话持久化文件被当成反序列化数据源。
+  - id: RC-TOMCAT-SESSION-PERSISTENCE
+    severity: high
+    category: deserialization
+    description: 'URL 中的 jsessionid 指向了路径或序列化文件后缀，符合 Tomcat 会话持久化反序列化（CVE-2020-9484）的利用特征'
+    tags: ["cve:CVE-2020-9484", "cwe:CWE-502", "product:tomcat", "method:request"]
+    targets: ["request.headers", "request.body"]
+    patterns:
+      - '(?i)jsessionid=[^&\s]*(?:[/\\]|\.(?:session|ser)\b)'
+
+  # Apache-Coyote 是 Tomcat 的连接器实现，据此确认后端是 Tomcat 而非 nginx。
+  - id: RC-TOMCAT-SERVER-FINGERPRINT
+    severity: info
+    category: fingerprint
+    description: '响应头 Server 暴露 Apache-Coyote 连接器，确认后端为 Apache Tomcat'
+    tags: ["cwe:CWE-200", "product:tomcat", "method:fingerprint"]
+    targets: ["response.headers"]
+    patterns:
+      - '(?im)^Server:[ \t]*Apache-Coyote/[0-9.]+'

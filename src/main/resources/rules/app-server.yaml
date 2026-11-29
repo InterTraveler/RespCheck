@@ -1,0 +1,136 @@
+# RespCheck 内置规则 —— Java 应用服务器与数据平台
+#
+# 覆盖：JBoss / Jetty / JSF(MyFaces) / Apache Solr / GeoServer / Apache OFBiz
+#
+# 字段说明：
+#   id          必填，唯一，同时作为显示名
+#   severity    可选，critical / high / medium / low / info，缺省按 medium 处理
+#   category    可选，injection / deserialization / fingerprint / version / exposure ...
+#   patterns    必填，命中正则，任一命中即命中
+#   description 可选，原样透传到输出
+#   excludes    可选，段级排除：该段内任意位置命中则该规则在此段不报
+#   targets     可选，限定扫描段，默认全部
+#   tags        可选，key:value 形式，原样透传到输出
+#
+# 参考：
+#   https://github.com/vulhub/vulhub/tree/master/jboss
+#   https://github.com/vulhub/vulhub/tree/master/jetty
+#   https://github.com/vulhub/vulhub/tree/master/mojarra
+#   https://github.com/vulhub/vulhub/tree/master/solr
+#   https://github.com/vulhub/vulhub/tree/master/geoserver
+#   https://github.com/vulhub/vulhub/tree/master/ofbiz
+#
+version: 1
+
+rules:
+  # ============ JBoss ============
+
+  - id: RC-JBOSS-INVOKER-READONLY
+    severity: critical
+    category: deserialization
+    description: '请求访问 JBoss 的 /invoker/readonly 端点，该端点会对 POST 内容做 Java 反序列化，只读模式也照样可被利用（CVE-2017-12149）'
+    tags: ["cve:CVE-2017-12149", "cwe:CWE-502", "product:jboss", "method:payload"]
+    targets: ["request.headers"]
+    patterns:
+      - '(?im)^(?:GET|POST)\s+\S*/invoker/readonly'
+
+  - id: RC-JBOSS-JMXINVOKERSERVLET
+    severity: critical
+    category: deserialization
+    description: '请求访问 JBoss 的 JMXInvokerServlet 端点，该端点直接反序列化用户提交的 Java 对象（CVE-2017-7504）'
+    tags: ["cve:CVE-2017-7504", "cwe:CWE-502", "product:jboss", "method:payload"]
+    targets: ["request.headers"]
+    patterns:
+      - '(?im)^(?:GET|POST)\s+\S*/invoker/JMXInvokerServlet'
+
+  # ============ Jetty ============
+
+  - id: RC-JETTY-PATH-TRAVERSAL
+    severity: critical
+    category: exposure
+    description: '请求路径中出现编码后的 ../ 片段并指向 WEB-INF，Jetty 在该版本下会把它还原成真实路径从而泄露部署描述文件（CVE-2021-28164）'
+    tags: ["cve:CVE-2021-28164", "cwe:CWE-22", "product:jetty", "method:payload"]
+    targets: ["request.headers"]
+    patterns:
+      - '(?i)/%2e/WEB-INF/web\.xml'
+
+  # ============ JSF (MyFaces) ============
+
+  - id: RC-JSF-VIEWSTATE-DESERIALIZATION
+    severity: critical
+    category: deserialization
+    description: 'javax.faces.ViewState 字段的值是一段 gzip+base64 的序列化数据，JSF 会把它反序列化还原，存在远程代码执行风险'
+    tags: ["cwe:CWE-502", "product:jsf", "method:payload"]
+    targets: ["request.body", "response.body"]
+    patterns:
+      - '(?i)javax\.faces\.ViewState.{0,16}H4sI'
+
+  # ============ Apache Solr ============
+
+  - id: RC-SOLR-DIH-SCRIPT
+    severity: critical
+    category: injection
+    description: 'Solr DataImportHandler 的 dataConfig 中带有执行脚本的转换器，攻击者可借此在 Solr 进程内执行系统命令（CVE-2019-0193）'
+    tags: ["cve:CVE-2019-0193", "cwe:CWE-94", "product:solr", "method:payload"]
+    targets: ["request.headers", "request.body"]
+    patterns:
+      - '(?i)dataConfig=[^&\s]{0,800}java\.lang\.Runtime\.getRuntime\(\)\.exec'
+      - '(?i)transformer="script:[A-Za-z0-9_]+"'
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
+
+  - id: RC-SOLR-VELOCITY-TEMPLATE
+    severity: critical
+    category: injection
+    description: 'Solr 的响应写出器被切到 velocity 且请求指定了自定义模板，Velocity 模板可调用任意 Java 类与方法（CVE-2019-17558）'
+    tags: ["cve:CVE-2019-17558", "cwe:CWE-94", "product:solr", "method:payload"]
+    targets: ["request.headers", "request.body"]
+    patterns:
+      - '(?i)v\.template\.custom=[^&\s]{0,800}class\.forName'
+      - '(?i)params\.resource\.loader\.enabled'
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
+
+  # ============ GeoServer ============
+
+  - id: RC-GEOSERVER-JIFFLE-INJECTION
+    severity: critical
+    category: injection
+    description: '请求中出现 JAI-EXT 的 Jiffle 脚本标识，GeoServer 的 Jiffle 表达式可注入 Java 代码并执行（CVE-2022-24816）'
+    tags: ["cve:CVE-2022-24816", "cwe:CWE-94", "product:geoserver", "method:payload"]
+    targets: ["request.body"]
+    patterns:
+      - '(?i)ras:Jiffle'
+
+  - id: RC-GEOSERVER-WFS-EVAL
+    severity: critical
+    category: injection
+    description: 'GeoServer 的 WFS/WMS 请求参数 valueReference 传入 exec 调用，可通过 XPath 求值执行任意 Java 方法（CVE-2024-36401）'
+    tags: ["cve:CVE-2024-36401", "cwe:CWE-94", "product:geoserver", "method:payload"]
+    targets: ["request.headers", "request.body"]
+    patterns:
+      - '(?i)valueReference=exec\('
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
+
+  # ============ Apache OFBiz ============
+
+  - id: RC-OFBIZ-XMLRPC-DESERIALIZATION
+    severity: critical
+    category: deserialization
+    description: 'OFBiz 的 XML-RPC 接口会反序列化 serializable 标签里的内容，攻击者可借此触发 CommonsBeanutils 反序列化链（CVE-2020-9496）'
+    tags: ["cve:CVE-2020-9496", "cwe:CWE-502", "product:ofbiz", "method:payload"]
+    targets: ["request.body"]
+    patterns:
+      - '(?i)<serializable[^>]{0,200}>'
+
+  - id: RC-OFBIZ-PROGRAMEXPORT-GROOVY
+    severity: critical
+    category: injection
+    description: 'OFBiz 的 ProgramExport 接口可执行传入的 Groovy 脚本，命中即意味着未授权远程代码执行（CVE-2023-51467）'
+    tags: ["cve:CVE-2023-51467", "cwe:CWE-94", "product:ofbiz", "method:payload"]
+    targets: ["request.headers", "request.body"]
+    patterns:
+      - '(?i)groovyProgram=[^&\s]{0,400}\.execute\(\)'
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'

@@ -1,0 +1,82 @@
+# RespCheck 内置规则 —— Python / Ruby Web 框架
+#
+# 覆盖：Django / Ruby on Rails / Flask
+#
+# 字段说明：
+#   id          必填，唯一，同时作为显示名
+#   severity    可选，critical / high / medium / low / info，缺省按 medium 处理
+#   category    可选，injection / deserialization / fingerprint / version / exposure ...
+#   patterns    必填，命中正则，任一命中即命中
+#   description 可选，原样透传到输出
+#   excludes    可选，段级排除：该段内任意位置命中则该规则在此段不报
+#   targets     可选，限定扫描段，默认全部
+#   tags        可选，key:value 形式，原样透传到输出
+#
+# 参考：
+#   https://github.com/vulhub/vulhub/tree/master/django
+#   https://github.com/vulhub/vulhub/tree/master/rails
+#   https://github.com/vulhub/vulhub/tree/master/flask
+#
+version: 1
+
+rules:
+  # ============ Django ============
+
+  - id: RC-DJANGO-SQLI-JSONFIELD
+    severity: high
+    category: injection
+    description: '请求参数中出现 Django 的 JSONField 查找双下划线并在值里插入单引号，Django 会把该值直接拼进 SQL（CVE-2019-14234）'
+    tags: ["cve:CVE-2019-14234", "cwe:CWE-89", "product:django", "method:payload"]
+    targets: ["request.headers"]
+    patterns:
+      - '(?i)detail__a(?:%27|'')+b='
+
+  - id: RC-DJANGO-SQLI-TRUNC
+    severity: high
+    category: injection
+    description: '请求参数中出现带引号的截断日期值，Django 的 Trunc/TruncWords 聚合会把该值拼进 SQL（CVE-2022-34265）'
+    tags: ["cve:CVE-2022-34265", "cwe:CWE-89", "product:django", "method:payload"]
+    targets: ["request.headers"]
+    patterns:
+      - '(?i)[?&]date=xxxx(?:%27|'')+xxxx'
+
+  - id: RC-DJANGO-SQLI-ORDERBY
+    severity: high
+    category: injection
+    description: '请求参数中出现 Oracle 的 utl_inaddr.get_host_name 调用，Django 的 order_by 会把它拼进 SQL 造成注入（CVE-2020-9402）'
+    tags: ["cve:CVE-2020-9402", "cwe:CWE-89", "product:django", "method:payload"]
+    targets: ["request.headers"]
+    patterns:
+      - '(?i)utl_inaddr\.get_host_name'
+
+  # ============ Ruby on Rails ============
+
+  - id: RC-RAILS-ACTION-PACK-TRAVERSAL
+    severity: high
+    category: exposure
+    description: '请求路径中出现 ActionDispatch 静态资源路径穿越片段，Rails 会把 file: 参数规范化后越出允许目录读取任意文件（CVE-2018-3760）'
+    tags: ["cve:CVE-2018-3760", "cwe:CWE-22", "product:rails", "method:payload"]
+    targets: ["request.headers"]
+    patterns:
+      - '(?i)/assets/file:%2f%2f'
+
+  - id: RC-RAILS-ROBOTS-TRAVERSAL
+    severity: high
+    category: exposure
+    description: 'Accept 头中出现目录穿越片段并以 {{ 结尾，Rails 的文件读取会把它当模板求值，可读取并外带服务端文件（CVE-2019-5418）'
+    tags: ["cve:CVE-2019-5418", "cwe:CWE-22", "product:rails", "method:payload"]
+    targets: ["request.headers"]
+    patterns:
+      - '(?im)^Accept:[ \t]*\.\./'
+
+  # ============ Flask / Jinja2 ============
+
+  - id: RC-FLASK-SSTI
+    severity: critical
+    category: injection
+    description: '请求中出现 Jinja2 模板表达式并访问 __subclasses__，Flask 未转义的用户输入会被当模板渲染，可借此读取服务端文件与执行命令'
+    tags: ["cwe:CWE-1336", "cwe:CWE-94", "product:flask", "method:payload"]
+    targets: ["request.headers", "request.body", "response.body"]
+    patterns:
+      - '(?i)__subclasses__\(\)'
+      - '(?i)\{\{\s*\d+\s*\*\s*\d+\s*\}\}'

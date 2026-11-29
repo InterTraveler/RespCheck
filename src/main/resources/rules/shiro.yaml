@@ -1,0 +1,42 @@
+# RespCheck 内置规则 —— Apache Shiro
+#
+# 字段说明：
+#   id          必填，唯一，同时作为显示名
+#   severity    可选，critical / high / medium / low / info，缺省按 medium 处理
+#   category    可选，injection / deserialization / fingerprint ...
+#   patterns    必填，命中正则，任一命中即命中
+#   description 可选，原样透传到输出
+#   excludes    可选，段级排除：该段内任意位置命中则该规则在此段不报
+#   targets     可选，限定扫描段，默认全部
+#   tags        可选，key:value 形式，原样透传到输出
+#
+version: 1
+
+rules:
+  - id: RC-JVM-SHIRO-REMEMBERME
+    severity: high
+    category: fingerprint
+    description: 'rememberMe=deleteMe 响应头，Shiro 存在性指纹（默认密钥下可被反序列化）'
+    tags: ["cve:CVE-2016-4437", "cwe:CWE-502"]
+    targets: ["response.headers"]
+    patterns:
+      - '(?i)rememberMe=deleteMe'
+
+  # 默认密钥是公开的，拿到它就能自己造 rememberMe 载荷。
+  - id: RC-JVM-SHIRO-DEFAULT-KEY
+    severity: critical
+    category: deserialization
+    description: '报文出现 Apache Shiro 默认的 rememberMe 密钥，该密钥公开可知，配合 rememberMe Cookie 即可构造反序列化载荷直接获取代码执行'
+    tags: ["cve:CVE-2016-4437", "cwe:CWE-502", "method:default-key"]
+    patterns:
+      - 'kPH\+bIxk5D2deZiIxcaaaA=='
+
+  # rememberMe 的值是加密后的序列化流，这里认的是「已经不是 deleteMe 的密文」这件事。
+  - id: RC-JVM-SHIRO-REMEMBERME-SERIALIZED
+    severity: critical
+    category: deserialization
+    description: 'rememberMe Cookie 的值是一段 Base64 密文而非 deleteMe，符合 Shiro rememberMe 反序列化利用的特征，密钥可猜即可解出载荷'
+    tags: ["cve:CVE-2016-4437", "cwe:CWE-502", "method:payload"]
+    targets: ["request.headers", "response.headers"]
+    patterns:
+      - '(?i)rememberMe=[A-Za-z0-9+/=]{20,}'

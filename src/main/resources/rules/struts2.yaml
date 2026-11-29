@@ -1,0 +1,85 @@
+# RespCheck 内置规则 —— Apache Struts2
+#
+# 字段说明：
+#   id          必填，唯一，同时作为显示名
+#   severity    可选，critical / high / medium / low / info，缺省按 medium 处理
+#   category    可选，injection / deserialization / fingerprint / version / exposure ...
+#   patterns    必填，命中正则，任一命中即命中
+#   description 可选，原样透传到输出
+#   excludes    可选，段级排除：该段内任意位置命中则该规则在此段不报
+#   targets     可选，限定扫描段，默认全部
+#   tags        可选，key:value 形式，原样透传到输出
+#
+# Struts2 的漏洞几乎都是 OGNL 表达式注入，只是注入点不同：
+#   S2-045/S2-046 —— Content-Type 头 / 上传文件名
+#   S2-052        —— REST 插件按 Content-Type 走 XStream 反序列化
+#   S2-057        —— URL 中的 namespace 被当 OGNL 求值
+#   S2-059/061/062 —— 请求体中的 OGNL 表达式绕过沙盒
+#
+# 参考：https://github.com/vulhub/vulhub/tree/master/struts2
+#
+version: 1
+
+rules:
+  # S2-045 / CVE-2017-5638：Content-Type 被当作 OGNL 表达式求值。
+  - id: RC-STRUTS2-S2-045-OGNL
+    severity: critical
+    category: injection
+    description: 'Content-Type 头以 %{# 开头，Struts2 会把该头当作 OGNL 表达式求值，命中即意味着 S2-045（CVE-2017-5638）远程代码执行可利用'
+    tags: ["cve:CVE-2017-5638", "cwe:CWE-917", "product:struts2", "method:payload"]
+    targets: ["request.headers"]
+    patterns:
+      - '(?im)^Content-Type:[ \t]*%\{#'
+
+  # S2-046：同一个 OGNL 注入点，挪到了上传文件名里，并用 \x00 截断。
+  - id: RC-STRUTS2-S2-046-FILENAME
+    severity: critical
+    category: injection
+    description: 'multipart 上传的文件名里含有 %{# 表达式，Struts2 会对文件名求值 OGNL，命中即意味着 S2-046（CVE-2017-5638 变体）远程代码执行可利用'
+    tags: ["cve:CVE-2017-5638", "cwe:CWE-917", "product:struts2", "method:payload"]
+    targets: ["request.body", "request.headers"]
+    patterns:
+      - '(?i)filename="%\{#'
+
+  # S2-052 / CVE-2017-9805：REST 插件用 XStream 解析 XML，XML 标签即类名。
+  - id: RC-STRUTS2-S2-052-XSTREAM
+    severity: critical
+    category: deserialization
+    description: '报文出现 XStream 反序列化 gadget 标签，Struts2 REST 插件在 Content-Type 为 application/xml 时会用 XStream 解析该内容，可构造任意类实例化（S2-052）'
+    tags: ["cve:CVE-2017-9805", "cwe:CWE-502", "product:struts2", "method:payload"]
+    targets: ["request.body"]
+    patterns:
+      - '(?i)<jdk\.nashorn\.internal\.objects\.NativeString'
+
+  # S2-057 / CVE-2018-11776：namespace 取自 URL，被当 OGNL 求值。
+  - id: RC-STRUTS2-S2-057-OGNL-NAMESPACE
+    severity: critical
+    category: injection
+    description: '请求路径中出现 URL 编码后的 ${ 标记，Struts2 在 alwaysSelectFullNamespace 配置下会把 namespace 当 OGNL 求值（S2-057）'
+    tags: ["cve:CVE-2018-11776", "cwe:CWE-917", "product:struts2", "method:payload"]
+    targets: ["request.headers"]
+    patterns:
+      - '(?i)(?:\$%7b|%24%7b)'
+
+  # S2-061 / CVE-2020-17530：用实例管理器重构沙盒，绕过 S2-059 的加固。
+  - id: RC-STRUTS2-S2-061-OGNL
+    severity: critical
+    category: injection
+    description: '请求体中出现 %{(#instancemanager 或 #_memberAccess 形式的 OGNL 表达式，属于绕过 Struts2 OGNL 沙盒的典型构造（S2-059 / S2-061）'
+    tags: ["cve:CVE-2020-17530", "cwe:CWE-917", "product:struts2", "method:payload"]
+    targets: ["request.body", "request.headers"]
+    patterns:
+      - '(?i)%\{\(\s*#instancemanager'
+      - '(?i)#_memberAccess\s*='
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
+
+  # S2-001 / CVE-2010-8251：早期 OGNL 注入，通过错误页回显执行结果。
+  - id: RC-STRUTS2-S2-001-OGNL
+    severity: critical
+    category: injection
+    description: '报文出现 %{#变量=(new java.lang.ProcessBuilder 形式的 OGNL 表达式，是 Struts2 S2-001（CVE-2010-8251）的命令执行构造'
+    tags: ["cve:CVE-2010-8251", "cwe:CWE-917", "product:struts2", "method:payload"]
+    targets: ["request.body", "request.headers", "response.body"]
+    patterns:
+      - '(?i)%\{#\w+=\(new java\.lang\.ProcessBuilder'

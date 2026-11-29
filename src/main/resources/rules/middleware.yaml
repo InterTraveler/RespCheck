@@ -1,0 +1,142 @@
+# RespCheck 内置规则 —— 中间件与运维平台
+#
+# 覆盖：Nacos / Apache Druid / Jenkins / Elasticsearch / Arthas
+#
+# 字段说明：
+#   id          必填，唯一，同时作为显示名
+#   severity    可选，critical / high / medium / low / info，缺省按 medium 处理
+#   category    可选，injection / deserialization / fingerprint / version / exposure ...
+#   patterns    必填，命中正则，任一命中即命中
+#   description 可选，原样透传到输出
+#   excludes    可选，段级排除：该段内任意位置命中则该规则在此段不报
+#   targets     可选，限定扫描段，默认全部
+#   tags        可选，key:value 形式，原样透传到输出
+#
+# 这一组产品的共同特征是「管理面默认暴露或默认凭据可用」，
+# 因此判定重心放在：认证绕过、默认密钥、管理端点暴露与已知利用载荷。
+#
+version: 1
+
+rules:
+  # ============ Nacos ============
+
+  # AuthFilter 对 User-Agent 以 Nacos-Server 开头的请求直接放行，等同于留了后门。
+  - id: RC-NACOS-AUTH-BYPASS
+    severity: critical
+    category: authentication
+    description: '请求的 User-Agent 以 Nacos-Server 开头，这是 Nacos AuthFilter 内置的后门放行条件，符合 CVE-2021-29441 认证绕过特征，可直接调用用户与配置管理接口'
+    tags: ["cve:CVE-2021-29441", "cwe:CWE-290", "product:nacos", "method:payload"]
+    targets: ["request.headers"]
+    patterns:
+      - '(?im)^User-Agent:[ \t]*Nacos-Server'
+
+  # 默认 secret.key 公开可知，可自行签发 admin 身份的 accessToken。
+  - id: RC-NACOS-DEFAULT-SECRET-KEY
+    severity: critical
+    category: credentials
+    description: '报文出现 Nacos 默认的 token.secret.key，攻击者可用它签发管理员身份的 accessToken，绕过鉴权接管配置中心'
+    tags: ["cwe:CWE-321", "cwe:CWE-798", "product:nacos", "method:default-key"]
+    patterns:
+      - '(?i)SecretKey012345678901234567890123456789'
+
+  # 用户列表接口可读，说明能拿到账号与口令哈希。
+  - id: RC-NACOS-AUTH-USERS-EXPOSED
+    severity: high
+    category: exposure
+    description: 'Nacos 用户管理接口被访问或用户列表已被返回，响应中会包含用户名与其口令哈希，是接管配置中心的直接入口'
+    tags: ["cve:CVE-2021-29441", "cwe:CWE-200", "product:nacos", "method:exposure"]
+    targets: ["request.headers", "response.body"]
+    patterns:
+      - '(?i)/nacos/v1/auth/users'
+      - '(?i)"username"\s*:\s*"nacos"'
+
+  # ============ Apache Druid ============
+
+  # Druid 控制台默认不带鉴权，登录页可达就等于把管理面暴露出去。
+  - id: RC-DRUID-CONSOLE-EXPOSED
+    severity: high
+    category: exposure
+    description: 'Apache Druid 监控控制台可访问，Druid 默认不启用鉴权，控制台会暴露数据源连接串、运行时指标与采集任务配置'
+    tags: ["cve:CVE-2021-25646", "cwe:CWE-306", "product:apache-druid", "method:exposure"]
+    targets: ["request.headers", "response.headers", "response.body"]
+    patterns:
+      - '(?i)/druid/(?:index|login)\.html'
+      - '(?i)Druid Stat View Servlet'
+      - '(?i)"jdbcUrl"\s*:'
+
+  # Sampler 接口可绕过配置强制启用 JavaScript 执行。
+  - id: RC-DRUID-JS-RCE
+    severity: critical
+    category: injection
+    description: '报文出现 Druid Sampler 接口或 javascript 类型的转换过滤器，符合 CVE-2021-25646 的 JavaScript 沙箱绕过特征，可执行任意系统命令'
+    tags: ["cve:CVE-2021-25646", "cwe:CWE-94", "product:apache-druid", "method:payload"]
+    targets: ["request.headers", "request.body", "response.body"]
+    patterns:
+      - '(?i)/druid/indexer/v1/sampler'
+      - '(?i)"type"\s*:\s*"javascript"'
+      - '(?i)java\.lang\.Runtime\.getRuntime\(\)\.exec'
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
+
+  # JDBC Lookup 的连接串可指定 autoDeserialize，配合恶意数据库服务即可反序列化。
+  - id: RC-DRUID-JDBC-DESERIALIZE
+    severity: critical
+    category: deserialization
+    description: 'JDBC 连接串中出现 autoDeserialize=true，符合 Druid JDBC Lookup 反序列化（CVE-2021-26919）的利用特征，可借助恶意数据库服务落地 Java 反序列化载荷'
+    tags: ["cve:CVE-2021-26919", "cwe:CWE-502", "product:apache-druid", "method:payload"]
+    targets: ["request.headers", "request.body", "response.body"]
+    patterns:
+      - '(?i)autoDeserialize\s*=\s*true'
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
+
+  # ============ Jenkins ============
+
+  # Groovy 脚本控制台等价于远程代码执行入口。
+  - id: RC-JENKINS-SCRIPT-CONSOLE
+    severity: critical
+    category: exposure
+    description: 'Jenkins 脚本控制台相关端点被访问，Groovy 脚本控制台可执行任意代码，等同于一次远程代码执行'
+    tags: ["cwe:CWE-862", "product:jenkins", "method:exposure"]
+    targets: ["request.headers", "response.body"]
+    patterns:
+      - '(?i)/scriptText'
+      - '(?i)Script Console'
+      - '(?i)/computer/\(script\)'
+
+  # CLI 关闭 remoting 后可读取服务端任意文件。
+  - id: RC-JENKINS-CLI-FILE-READ
+    severity: critical
+    category: exposure
+    description: 'Jenkins CLI 以 remoting=false 方式调用或出现 who-am-i 命令，符合 CVE-2024-23897 任意文件读取特征，可读到 CI 凭据与流水线脚本'
+    tags: ["cve:CVE-2024-23897", "cwe:CWE-22", "product:jenkins", "method:payload"]
+    targets: ["request.headers", "request.body"]
+    patterns:
+      - '(?i)/cli\?remoting=false'
+      - '(?i)\bwho-am-i\b'
+
+  # ============ Elasticsearch ============
+
+  # 根接口返回集群名与节点数，说明集群对外且未开鉴权。
+  - id: RC-ELASTICSEARCH-EXPOSED
+    severity: high
+    category: exposure
+    description: 'Elasticsearch 根接口返回了集群信息，集群对外可达且未见鉴权信息，可进一步读取索引与文档'
+    tags: ["cwe:CWE-306", "product:elasticsearch", "method:exposure"]
+    targets: ["response.body"]
+    patterns:
+      - '(?i)"tagline"\s*:\s*"You Know, for Search"'
+      - '(?i)"cluster_name"\s*:\s*"[^"]*"\s*,\s*"cluster_uuid"'
+
+  # ============ Arthas ============
+
+  # Arthas 是诊断工具，暴露即可执行 jvm 命令与热加载代码。
+  - id: RC-ARTHAS-EXPOSED
+    severity: high
+    category: exposure
+    description: 'Arthas 诊断控制台可达，Arthas 提供 jvm 命令执行与字节码增强能力，暴露后可直接影响线上进程'
+    tags: ["cwe:CWE-306", "product:arthas", "method:exposure"]
+    targets: ["request.headers", "response.body"]
+    patterns:
+      - '(?i)Arthas Dashboard'
+      - '(?im)^(?:GET|POST)\s+\S*/arthas/'

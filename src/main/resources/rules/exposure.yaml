@@ -1,0 +1,184 @@
+# RespCheck 内置规则 —— 敏感信息暴露与通用凭据
+#
+# 字段说明：
+#   id          必填，唯一，同时作为显示名
+#   severity    可选，critical / high / medium / low / info，缺省按 medium 处理
+#   category    可选，injection / deserialization / fingerprint / version / exposure ...
+#   patterns    必填，命中正则，任一命中即命中
+#   description 可选，原样透传到输出
+#   excludes    可选，段级排除：该段内任意位置命中则该规则在此段不报
+#   targets     可选，限定扫描段，默认全部
+#   tags        可选，key:value 形式，原样透传到输出
+#
+# 这一组不针对某个产品，只看报文里「本不该出现的字符串」：
+#   1. 凭据 —— 云厂商密钥、令牌、私钥、带口令的连接串
+#   2. 报错 —— SQL 异常、Java 异常栈、脚本语言调试页
+#   3. 暴露 —— 接口文档目录、版本库目录、环境变量文件
+#
+# 凭据类规则默认扫四个段：请求侧出现凭据同样值得留痕；
+# 只有「口令字段」这种噪声较大的规则限定在响应体。
+#
+version: 1
+
+rules:
+  # ============ 云厂商与平台凭据 ============
+
+  - id: RC-EXPOSURE-AWS-ACCESS-KEY
+    severity: critical
+    category: credentials
+    description: '报文出现 AWS 访问密钥 ID，该 ID 需配合同处泄露的 Secret Key 才能使用，泄露即意味着云资源可能被越权访问'
+    tags: ["cwe:CWE-798", "cwe:CWE-312", "product:aws", "method:credential-leak"]
+    patterns:
+      - '\b(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}\b'
+
+  - id: RC-EXPOSURE-AWS-SECRET-KEY
+    severity: critical
+    category: credentials
+    description: '报文出现 AWS Secret Access Key，与访问密钥 ID 组合后可直接调用云 API'
+    tags: ["cwe:CWE-798", "cwe:CWE-312", "product:aws", "method:credential-leak"]
+    patterns:
+      - '(?i)"?(?:aws_)?secret_?access_?key"?\s*[:=]\s*"?[A-Za-z0-9/+=]{40}"?'
+
+  - id: RC-EXPOSURE-GITHUB-TOKEN
+    severity: critical
+    category: credentials
+    description: '报文出现 GitHub 个人访问令牌或细粒度令牌，可直接读写其有权限的代码仓库'
+    tags: ["cwe:CWE-798", "product:github", "method:credential-leak"]
+    patterns:
+      - '\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,255}\b'
+      - '\bgithub_pat_[A-Za-z0-9_]{22,}\b'
+
+  - id: RC-EXPOSURE-SLACK-TOKEN
+    severity: high
+    category: credentials
+    description: '报文出现 Slack 令牌，可读取或发送该工作区的消息'
+    tags: ["cwe:CWE-798", "product:slack", "method:credential-leak"]
+    patterns:
+      - '\bxox[baprs]-[A-Za-z0-9-]{10,}'
+
+  - id: RC-EXPOSURE-OPENAI-KEY
+    severity: high
+    category: credentials
+    description: '报文出现 OpenAI 风格的服务端 API Key，可直接以账号额度调用模型接口'
+    tags: ["cwe:CWE-798", "product:openai", "method:credential-leak"]
+    patterns:
+      - '\bsk-ant-[A-Za-z0-9_-]{20,}'
+      - '\bsk-[A-Za-z0-9]{32,}'
+
+  - id: RC-EXPOSURE-PRIVATE-KEY
+    severity: critical
+    category: credentials
+    description: '报文出现私钥 PEM 块，私钥一旦进入报文即视为已泄露，持有者可冒充对应主体'
+    tags: ["cwe:CWE-798", "cwe:CWE-312", "method:credential-leak"]
+    patterns:
+      - '(?i)-----BEGIN[ A-Z]*PRIVATE KEY(?: BLOCK)?-----'
+
+  - id: RC-EXPOSURE-DB-CREDENTIALS
+    severity: high
+    category: credentials
+    description: '报文出现带口令的数据库或中间件连接串，可直接用于连接后端存储'
+    tags: ["cwe:CWE-798", "cwe:CWE-312", "method:credential-leak"]
+    patterns:
+      - '(?i)\b(?:mysql|postgres(?:ql)?|mongodb(?:\+srv)?|redis|memcached|amqp)://[^\s:/@]+:[^\s:/@]+@'
+      - '(?i)\bjdbc:[a-z0-9]+://[^\s;"]*password='
+
+  - id: RC-EXPOSURE-PASSWORD-FIELD
+    severity: medium
+    category: credentials
+    description: '响应体中回显了口令字段且未做掩码，接口把凭据原样返回给调用方'
+    tags: ["cwe:CWE-522", "cwe:CWE-200", "method:credential-leak"]
+    targets: ["response.body"]
+    patterns:
+      - '(?i)"(?:password|passwd|pwd|passphrase|secret)"\s*:\s*"[^"\s]{3,}"'
+    excludes:
+      - '(?i)"(?:password|passwd|pwd|passphrase|secret)"\s*:\s*"\*+"'
+
+  # ============ 会话与序列化数据 ============
+
+  - id: RC-EXPOSURE-JWT
+    severity: medium
+    category: exposure
+    description: '报文出现完整 JWT，载荷段可被直接解码，签名未校验时其中的身份与权限声明均可被读取'
+    tags: ["cwe:CWE-200", "cwe:CWE-522", "method:token-leak"]
+    patterns:
+      - '\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}'
+
+  # base64 还原后是 Java 序列化流的魔数 AC ED 00 05，Shiro rememberMe 等场景即为此形态。
+  - id: RC-EXPOSURE-JAVA-SERIALIZED-OBJECT
+    severity: critical
+    category: deserialization
+    description: '报文出现 Java 序列化对象的 base64 形态，序列化流在反序列化点可能被构造成任意代码执行'
+    tags: ["cwe:CWE-502", "method:payload"]
+    patterns:
+      - '\brO0AB[A-Za-z0-9+/=]{4,}'
+
+  # ============ 报错与调试信息 ============
+
+  - id: RC-EXPOSURE-SQL-ERROR
+    severity: medium
+    category: exposure
+    description: '响应中回显了数据库报错原文，错误信息通常会带出表名、列名甚至部分查询语句'
+    tags: ["cwe:CWE-209", "method:error-leak"]
+    patterns:
+      - '(?i)You have an error in your SQL syntax'
+      - '(?i)\bORA-\d{5}\b'
+      - '(?i)\bSQLSTATE\[\d+\]'
+      - '(?i)PostgreSQL query failed'
+      - '(?i)\bWarning:\s+mysqli?_'
+
+  - id: RC-EXPOSURE-JAVA-STACKTRACE
+    severity: medium
+    category: exposure
+    description: '响应中回显了 Java 异常栈，包含包名、类名与源码行号，可用于推断内部实现与攻击面'
+    tags: ["cwe:CWE-209", "method:error-leak"]
+    patterns:
+      - '(?i)\bat [A-Za-z0-9_.$]+\([A-Za-z0-9_.$]+\.java:\d+\)'
+      - '(?i)\bjava\.lang\.[A-Za-z]*Exception\b'
+      - '(?i)\borg\.springframework\.[A-Za-z0-9_.]*(?:Exception|Error)\b'
+
+  - id: RC-EXPOSURE-DEBUG-PAGE
+    severity: medium
+    category: exposure
+    description: '响应中回显了脚本语言的调试输出，调试页通常带有源码片段、绝对路径与运行环境信息'
+    tags: ["cwe:CWE-209", "cwe:CWE-215", "method:error-leak"]
+    patterns:
+      - '(?i)Traceback \(most recent call last\)'
+      - '(?i)\bFatal error:\s+Uncaught'
+      - '(?i)\bPHP (?:Warning|Fatal error|Parse error|Notice):'
+      - '(?i)\bMicrosoft VBScript runtime error'
+      - '(?i)\bServer Error in .* Application\b'
+
+  # ============ 目录与文件暴露 ============
+
+  - id: RC-EXPOSURE-SWAGGER-UI
+    severity: medium
+    category: exposure
+    description: '接口文档页面或描述文件可达，接口清单与参数结构泄露会让后续攻击事半功倍'
+    tags: ["cwe:CWE-200", "method:exposure"]
+    targets: ["request.headers", "response.body"]
+    patterns:
+      - '(?i)<title>Swagger UI</title>'
+      - '(?i)/swagger-ui\.html'
+      - '(?i)/v3/api-docs'
+      - '(?i)/swagger-resources'
+
+  - id: RC-EXPOSURE-GIT-DIRECTORY
+    severity: high
+    category: exposure
+    description: '版本库目录被暴露，.git 目录里的配置与历史对象可用于还原源码，通常还包含仓库地址与内网信息'
+    tags: ["cwe:CWE-527", "cwe:CWE-538", "method:exposure"]
+    targets: ["request.headers", "response.body"]
+    patterns:
+      - '(?i)Index of /\.git'
+      - '(?i)\[branch "[A-Za-z0-9_.-]+"\]'
+      - '(?i)/\.git/config'
+      - '(?i)/\.git/HEAD'
+
+  - id: RC-EXPOSURE-ENV-FILE
+    severity: high
+    category: credentials
+    description: '环境变量文件内容被返回，其中的密钥与口令通常直接指向生产依赖'
+    tags: ["cwe:CWE-538", "cwe:CWE-312", "method:credential-leak"]
+    targets: ["response.body"]
+    patterns:
+      - '(?im)^(?:APP_SECRET|DB_PASSWORD|DATABASE_URL|JWT_SECRET|API_KEY|SECRET_KEY|REDIS_PASSWORD|MYSQL_ROOT_PASSWORD)=[^\s]{4,}'

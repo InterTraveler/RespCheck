@@ -1,0 +1,51 @@
+# RespCheck 内置规则 —— ThinkPHP
+#
+# 字段说明：
+#   id          必填，唯一，同时作为显示名
+#   severity    可选，critical / high / medium / low / info，缺省按 medium 处理
+#   category    可选，injection / deserialization / fingerprint / version / exposure ...
+#   patterns    必填，命中正则，任一命中即命中
+#   description 可选，原样透传到输出
+#   excludes    可选，段级排除：该段内任意位置命中则该规则在此段不报
+#   targets     可选，限定扫描段，默认全部
+#   tags        可选，key:value 形式，原样透传到输出
+#
+# 参考：https://github.com/vulhub/vulhub/tree/master/thinkphp
+#
+version: 1
+
+rules:
+  # 5.x 的 invokefunction 路由，可调用任意 PHP 函数。
+  - id: RC-THINKPHP-INVOKEFUNCTION
+    severity: critical
+    category: injection
+    description: '请求中出现 ThinkPHP 的 invokefunction 路由，该路由可指定任意 PHP 函数名与参数，命中即意味着存在远程代码执行'
+    tags: ["cwe:CWE-78", "product:thinkphp", "method:payload"]
+    targets: ["request.headers"]
+    patterns:
+      - '(?i)\\think\\app/invokefunction'
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
+
+  # 多语言功能造成的文件包含，配合 pearcmd 落地 Webshell。
+  - id: RC-THINKPHP-LANG-INCLUSION
+    severity: critical
+    category: inclusion
+    description: '请求中出现 lang 参数的目录穿越片段或 pearcmd 路径，ThinkPHP 的多语言文件包含可被用来包含本地文件并执行命令'
+    tags: ["cwe:CWE-98", "cwe:CWE-22", "product:thinkphp", "method:payload"]
+    targets: ["request.headers"]
+    patterns:
+      - '(?i)lang=(?:\.\./){4,}'
+      - '(?i)pearcmd'
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
+
+  # ids 数组把 updatexml 当成排序函数，拼接出数据库信息。
+  - id: RC-THINKPHP-SQL-INJECTION
+    severity: medium
+    category: injection
+    description: '请求参数中出现 updatexml 形式的数据库函数调用，ThinkPHP 会把它拼进 SQL 执行，可借此注入并回显数据库内容'
+    tags: ["cwe:CWE-89", "product:thinkphp", "method:payload"]
+    targets: ["request.headers"]
+    patterns:
+      - '(?i)ids\[0,updatexml\('
