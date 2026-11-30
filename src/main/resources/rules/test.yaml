@@ -1,24 +1,24 @@
 # RespCheck 内置规则 —— 测试夹具
 #
-# 供 RespCheckTest 使用：报文中写 "hello world" 这类普通文本就能命中，
+# 供 RespCheckTest 使用：报文中写 "__RESPCHECK_TEST_MARKER__" 这个专属标记就能命中，
 # 不需要真实漏洞载荷。
 #
 # 注意：
 #   1. 本文件会随内置规则一起生效，正式使用前建议删除；
 #   2. id 统一以 RC-TEST- 开头、category 统一为 test，误报时可一眼识别；
-#   3. pattern 刻意用日常词汇，便于人工阅读，不追求真实漏洞特征。
+#   3. pattern 用专属标记而非日常词汇，避免在真实测试目标里被误命中。
 
 version: 1
 
 rules:
   # 通用规则：不限定 targets，四个扫描段都查
-  - id: RC-TEST-HELLO-WORLD
+  - id: RC-TEST-MARKER
     severity: low
     category: test
-    description: '命中 hello world，用于验证扫描段切分与命中次数'
-    tags: ["test:hello-world"]
+    description: '命中 __RESPCHECK_TEST_MARKER__，用于验证扫描段切分与命中次数'
+    tags: ["test:marker"]
     patterns:
-      - 'hello\s+world'
+      - '__RESPCHECK_TEST_MARKER__'
 
   # 不限定 targets 且带排除：用于验证 exclude 只作用于命中所在的那一段
   - id: RC-TEST-EXCLUDE-SCOPED

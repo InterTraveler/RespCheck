@@ -18,7 +18,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class RespCheckTest {
 
     /** 不限定 targets 的夹具规则，四个扫描段都能命中。 */
-    private static final String ANY_SECTION = "RC-TEST-HELLO-WORLD";
+    private static final String ANY_SECTION = "RC-TEST-MARKER";
+    /** 夹具标记：与 rules/test.yaml 里 RC-TEST-MARKER 的 pattern 一致。 */
+    private static final String MARKER = "__RESPCHECK_TEST_MARKER__";
     /** 带 excludes 的夹具规则，用于验证段级排除。 */
     private static final String EXCLUDED = "RC-TEST-EXCLUDE-SCOPED";
     /** 限定 request.headers 的夹具规则。 */
@@ -47,7 +49,7 @@ class RespCheckTest {
     /** 没有空行分隔符时，整份报文被当作体段扫描。 */
     @Test
     void messageWithoutSeparatorIsTreatedAsBody() {
-        ScanResult result = RespCheck.scan(null, "hello world");
+        ScanResult result = RespCheck.scan(null, MARKER);
 
         List<Finding> findings = TestSupport.findingsOf(result, ANY_SECTION);
         assertEquals(1, findings.size());
@@ -57,7 +59,7 @@ class RespCheckTest {
     /** 只有 \n\n 分隔（无 CR）的报文也能正确切分。 */
     @Test
     void messageWithLfOnlySeparatorIsSplitNormally() {
-        ScanResult result = RespCheck.scan(null, "HTTP/1.1 200 OK\nX-Note: hello world\n\nbody");
+        ScanResult result = RespCheck.scan(null, "HTTP/1.1 200 OK\nX-Note: " + MARKER + "\n\nbody");
 
         List<Finding> findings = TestSupport.findingsOf(result, ANY_SECTION);
         assertEquals(1, findings.size());
@@ -67,8 +69,8 @@ class RespCheckTest {
     /** 四个扫描段各自独立匹配：同一条规则在四处命中就是四条 finding。 */
     @Test
     void eachScanSectionIsMatchedIndependently() {
-        String request = "POST /x HTTP/1.1\r\nX-Note: hello world\r\n\r\nhello world";
-        String response = "HTTP/1.1 200 OK\r\nX-Note: hello world\r\n\r\nhello world";
+        String request = "POST /x HTTP/1.1\r\nX-Note: " + MARKER + "\r\n\r\n" + MARKER;
+        String response = "HTTP/1.1 200 OK\r\nX-Note: " + MARKER + "\r\n\r\n" + MARKER;
 
         ScanResult result = RespCheck.scan(request, response);
 
@@ -83,7 +85,7 @@ class RespCheckTest {
     /** 规则声明了 targets 就只扫指定段，不声明则四段全扫。 */
     @Test
     void targetsRestrictWhichSectionsAreScanned() {
-        String request = "POST /x HTTP/1.1\r\nX-Debug-Token: abc\r\n\r\nhello world";
+        String request = "POST /x HTTP/1.1\r\nX-Debug-Token: abc\r\n\r\n" + MARKER;
 
         ScanResult result = RespCheck.scan(request, null);
 
@@ -121,7 +123,7 @@ class RespCheckTest {
     /** 去重键是「规则 id + 扫描段 + 命中内容」，内容一样就只报一次。 */
     @Test
     void duplicateMatchesAreDeduplicated() {
-        String response = "HTTP/1.1 200 OK\r\n\r\nhello world and hello world";
+        String response = "HTTP/1.1 200 OK\r\n\r\n" + MARKER + " and " + MARKER;
 
         ScanResult result = RespCheck.scan(null, response);
 
@@ -131,8 +133,8 @@ class RespCheckTest {
     /** 去重键含扫描段，跨段不会被合并。 */
     @Test
     void sameRuleInDifferentSectionsProducesSeparateFindings() {
-        String request = "POST /x HTTP/1.1\r\n\r\nhello world";
-        String response = "HTTP/1.1 200 OK\r\n\r\nhello world";
+        String request = "POST /x HTTP/1.1\r\n\r\n" + MARKER;
+        String response = "HTTP/1.1 200 OK\r\n\r\n" + MARKER;
 
         ScanResult result = RespCheck.scan(request, response);
 
@@ -164,7 +166,7 @@ class RespCheckTest {
     void findingsAreSortedBySeverityThenId() {
         // 夹具规则的 severity：EXCLUDED=medium, ANY_SECTION=low, REQUEST_HEADER_ONLY=info
         String request = "POST /x HTTP/1.1\r\nX-Debug-Token: abc\r\n\r\ndebug-mode";
-        String response = "HTTP/1.1 200 OK\r\n\r\nhello world";
+        String response = "HTTP/1.1 200 OK\r\n\r\n" + MARKER;
 
         ScanResult result = RespCheck.scan(request, response);
 
@@ -193,7 +195,7 @@ class RespCheckTest {
     /** JSON 顶层只有 findings 和 errors 两个字段。 */
     @Test
     void jsonContainsOnlyFindingsAndErrors() {
-        ScanResult result = RespCheck.scan(null, "HTTP/1.1 200 OK\r\n\r\nhello world");
+        ScanResult result = RespCheck.scan(null, "HTTP/1.1 200 OK\r\n\r\n" + MARKER);
 
         String json = result.toJson();
 
@@ -206,7 +208,7 @@ class RespCheckTest {
     /** 规则定义的 description 原样透传到输出里。 */
     @Test
     void descriptionIsPresentWhenRuleDefinesIt() {
-        ScanResult result = RespCheck.scan(null, "HTTP/1.1 200 OK\r\n\r\nhello world");
+        ScanResult result = RespCheck.scan(null, "HTTP/1.1 200 OK\r\n\r\n" + MARKER);
 
         String json = result.toJson();
 
@@ -217,7 +219,7 @@ class RespCheckTest {
     /** 缩进版和紧凑版 JSON 的字段结构一致，只有排版不同。 */
     @Test
     void prettyJsonContainsTheSameFieldsAsCompactJson() {
-        ScanResult result = RespCheck.scan(null, "HTTP/1.1 200 OK\r\n\r\nhello world");
+        ScanResult result = RespCheck.scan(null, "HTTP/1.1 200 OK\r\n\r\n" + MARKER);
 
         String pretty = result.toPrettyJson();
         String compact = result.toJson();
