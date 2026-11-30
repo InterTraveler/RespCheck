@@ -4,6 +4,42 @@ HTTP 请求/响应报文安全审计库。
 
 传入请求报文和/或响应报文，按一组正则规则扫一遍，返回结构化结果。
 
+## 安装
+
+Maven：
+
+```xml
+<repositories>
+  <repository>
+    <id>jitpack.io</id>
+    <url>https://jitpack.io</url>
+  </repository>
+</repositories>
+
+<dependency>
+  <groupId>com.github.InterTraveler</groupId>
+  <artifactId>RespCheck</artifactId>
+  <version>[0.1,)</version>
+</dependency>
+```
+
+Gradle：
+
+```groovy
+repositories {
+    mavenCentral()
+    maven { url 'https://jitpack.io' }
+}
+
+dependencies {
+    implementation 'com.github.InterTraveler:RespCheck:0.+'
+}
+```
+
+`artifactId` 是 GitHub 仓库名（`RespCheck`，注意大小写）。
+
+版本号用范围而非固定值，跟踪最新发布版。Maven 写成 `[0.1,)` 这样的范围，直接省略 `<version>` 是无效 POM；Gradle 用 `0.+`。固定版本时把范围换成具体 tag，如 `0.1.0`。
+
 ## 快速开始
 
 ```java
@@ -134,11 +170,10 @@ rules:
 | `rules/thinkphp.yaml` | 3 | ThinkPHP invokefunction 命令执行、多语言文件包含、SQL 注入 |
 | `rules/web-framework.yaml` | 6 | Django 三处 SQL 注入；Rails 静态资源穿越与 robots 穿越；Flask/Jinja2 SSTI |
 | `rules/app-platform.yaml` | 12 | Grafana 插件穿越与 `read_blob`；Confluence OGNL；Kibana 脚本包含；Mongo Express；Adminer；Gitea LFS 穿越；Webmin 命令注入；Jupyter 内核 RCE；CraftCMS 对象注入；Drupal RCE；Joomla 配置泄露 |
-| `rules/test.yaml` | 5 | `RC-TEST-*` 测试夹具 |
 
 上表中的规则数只是当前快照。内置规则库会随支持的产品和漏洞持续扩充，规则数量随时可能增减，请以实际加载到的规则为准，测试用例也不校验规则总数。
 
-`test.yaml` 会随内置规则一起生效，正式使用前删掉这个文件即可。
+测试夹具 `RC-TEST-*` 放在 `src/test/resources/rules/test.yaml`，只在测试期生效，不进入发布产物。
 
 规则 ID 形如 `RC-<产品>-<检测点>`。Log4j 和 Shiro 用 `RC-JVM-` 前缀，通用暴露用 `RC-EXPOSURE-`，测试夹具用 `RC-TEST-`。
 

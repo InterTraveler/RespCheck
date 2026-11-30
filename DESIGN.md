@@ -116,10 +116,11 @@ rules/
   thinkphp.yaml      # ThinkPHP
   web-framework.yaml # Django / Rails / Flask
   app-platform.yaml  # Grafana / Confluence / Kibana / Mongo Express 等
-  test.yaml          # 测试夹具（RC-TEST-*）
 ```
 
-加载器扫描 `rules/` 下所有 `*.yaml` / `*.yml`，按文件名升序合并。外部规则走同一条路径：给文件就读文件，给目录就合并目录下的 YAML。
+测试夹具 `test.yaml` 不在内置规则目录里，放在 `src/test/resources/rules/`，只在测试期生效，不进入发布产物。
+
+加载器扫描 classpath 上所有 `/rules` 目录下的 `*.yaml` / `*.yml`，按文件名升序合并。外部规则走同一条路径：给文件就读文件，给目录就合并目录下的 YAML。
 
 ### 5.2 字段
 
@@ -290,7 +291,7 @@ JUnit 5。
 - `RespCheckBoundaryTest`：边界场景，含只传一侧报文、没有空行分隔、只有 LF 换行、四个扫描段各命中一次、排除抑制、去重、排序、外部规则集与外部文件缺失
 - `RuleLoaderTest`：YAML 解析、同 id 字段级合并、字段校验（`description` 缺失、`severity` 非法）、正则编译失败隔离、ReDoS 拦截、外部路径缺失与 YAML 格式错误降级
 - `MessageParserTest`：头体切分、无空行、只有头、null 输入、只按第一个空行切分
-- `<产品>RuleTest`：`rules/` 下每个产品 YAML 一个测试类，逐条覆盖该文件的规则，并用 `TestSupport` 里的普通业务流量素材做误报回归。`test.yaml` 没有单独的测试类，它的 `RC-TEST-*` 夹具由上面的通用测试覆盖
+- `<产品>RuleTest`：`rules/` 下每个产品 YAML 一个测试类，逐条覆盖该文件的规则，并用 `TestSupport` 里的普通业务流量素材做误报回归。`src/test/resources/rules/test.yaml` 没有单独的测试类，它的 `RC-TEST-*` 夹具由上面的通用测试覆盖
 
 ## 9. 已知限制
 

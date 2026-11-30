@@ -118,14 +118,30 @@ final class RuleLoader {
         }
     }
 
-    /** 列出 classpath 下 /rules 目录中的 YAML 文件（开发态目录与打包态 jar 均支持）。 */
+    /**
+     * 列出 classpath 下所有 /rules 目录中的 YAML 文件（开发态目录与打包态 jar 均支持）。
+     *
+     * <p>遍历全部而非只取第一个：测试夹具在 src/test/resources/rules/ 下，与主资源目录
+     * 同处 classpath，只认第一个会漏掉另一侧。
+     */
     private static List<String> listBuiltinFiles() {
-        List<String> names = new ArrayList<>();
+        Set<String> names = new LinkedHashSet<>();
         try {
-            URL url = RuleLoader.class.getResource("/rules");
-            if (url == null) {
-                return names;
+            Enumeration<URL> urls = RuleLoader.class.getClassLoader().getResources("rules");
+            while (urls.hasMoreElements()) {
+                collectBuiltinFiles(urls.nextElement(), names);
             }
+        } catch (Exception e) {
+            // 列举失败时静默跳过，结果表现为「无内置规则」
+        }
+        List<String> sorted = new ArrayList<>(names);
+        Collections.sort(sorted);
+        return sorted;
+    }
+
+    /** 收集单个 /rules 目录中的 YAML 文件名。 */
+    private static void collectBuiltinFiles(URL url, Set<String> names) {
+        try {
             String protocol = url.getProtocol();
             if ("file".equals(protocol)) {
                 File dir = new File(URLDecoder.decode(url.getFile(), "UTF-8"));
@@ -150,10 +166,8 @@ final class RuleLoader {
                 }
             }
         } catch (Exception e) {
-            // 列举失败时静默跳过，结果表现为「无内置规则」
+            // 单个目录列举失败不影响其它目录
         }
-        Collections.sort(names);
-        return names;
     }
 
     private static boolean isYamlName(String name) {
