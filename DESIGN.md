@@ -10,7 +10,7 @@
 
 ## 2. 对外 API
 
-对外只有两个静态方法：
+入口类只有两个静态扫描方法，外加两个扫描器工厂：
 
 ```java
 package com.intertraveler.respcheck;
@@ -26,6 +26,12 @@ public final class RespCheck {
 
     /** 用指定规则扫描；rulesPath 为 null 时只用内置规则。 */
     public static ScanResult scan(String request, String response, String rulesPath);
+
+    /** 构建只含内置规则的扫描器。 */
+    public static RespScanner scanner();
+
+    /** 构建扫描器；rulesPath 为 null 时只用内置规则。 */
+    public static RespScanner scanner(String rulesPath);
 }
 ```
 
@@ -34,6 +40,25 @@ public final class RespCheck {
 结果用 `result.toJson()` 或 `result.toPrettyJson()` 取 JSON。
 
 除调用方传错类型外，库不抛异常。规则加载失败、正则编译失败、报文不是合法 HTTP，都降级成 `ScanResult.errors` 里的条目。
+
+### 2.1 两种扫描方式的区别
+
+`scan` 每次调用都重新加载规则集（读文件 → 解析 YAML → 合并 → 编译正则），外部规则改完立即生效，代价约 2.7 ms/次。
+
+`scanner` 把加载成本挪到构建时，之后每次只做匹配，约 0.1 ms/次，规则集固定，不支持热更新。
+
+```java
+package com.intertraveler.respcheck;
+
+public final class RespScanner {
+
+    public ScanResult scan(String request, String response);
+}
+```
+
+`RespScanner` 不可变：持有的规则与已编译正则构建后不再变化，扫描的中间状态都在方法局部，因此线程安全，一个实例可以交给多个线程共用。
+
+`RespCheck.scan` 内部走的就是 `RespCheck.scanner(rulesPath).scan(...)`，两条路径只有一份实现，输出结构完全一致；构建期产生的规则错误在 `RespScanner` 的每次扫描结果里原样带出。
 
 固定行为不开放成参数：
 
@@ -180,6 +205,8 @@ rulesPath 非空时读外部文件或目录，读取失败记 error，内置继�
 
 同 id 合并是字段级的：外部规则写了哪些字段就覆盖哪些字段，没写的沿用内置。
 
+这条链路是 `scan` 每次都要重跑的部分。`RespScanner` 只在构建时跑一次，之后复用 `bind` 的产物（`List<CompiledRule>`），其中每条规则已经持有编译好的 `Pattern`。加载耗时里 YAML 解析占九成以上、正则编译只占百分之几，所以要省就得省掉整条链路，只缓存编译好的正则没有意义。
+
 ```yaml
 # 内置 RC-JVM-LOG4J-JNDI 的 severity / category / description / tags / targets / excludes 保留，
 # 只有 patterns 被替换
@@ -260,7 +287,8 @@ RespCheck/
     ext-rules.yaml         # 外部规则示例：覆盖内置 + 新增
     internal-rules.yaml    # 外部规则集示例：多条规则 + 多 targets + excludes
   src/main/java/com/intertraveler/respcheck/
-    RespCheck.java      # 入口：两个 scan 重载
+    RespCheck.java      # 入口：两个 scan 重载 + 两个 scanner 工厂
+    RespScanner.java    # 可复用扫描器：规则集加载一次，不可变、线程安全
     ScanResult.java     # 结果类（含 ScanError）+ toJson / toPrettyJson
     Finding.java        # 单条命中
     Rule.java           # 规则 + Severity 枚举
@@ -271,6 +299,7 @@ RespCheck/
   src/test/java/com/intertraveler/respcheck/
     RespCheckTest.java         # API 与引擎通用行为
     RespCheckBoundaryTest.java # 边界场景：空输入、无分隔符、截断、排序、外部规则
+    RespScannerTest.java       # 扫描器：输出一致性、重复扫描稳定性、并发共用、错误暴露、热更新约定
     RuleLoaderTest.java        # 规则加载、合并、校验
     MessageParserTest.java     # 报文切分
     TestSupport.java           # 测试公用工具
@@ -289,6 +318,7 @@ JUnit 5。
 
 - `RespCheckTest`：API 与引擎通用行为，含 null 与空串、头体切分、段级排除、`targets` 限定、同规则多处命中产出多条 finding、去重、排序、片段截断、JSON 结构、普通流量零误报
 - `RespCheckBoundaryTest`：边界场景，含只传一侧报文、没有空行分隔、只有 LF 换行、四个扫描段各命中一次、排除抑制、去重、排序、外部规则集与外部文件缺失
+- `RespScannerTest`：扫描器与静态 `scan` 输出逐条一致、同实例重复扫描结果稳定、多线程共用一个实例结果不变、构建期规则错误每次扫描都带得出来、外部规则文件在构建后被修改不生效（热更新约定）
 - `RuleLoaderTest`：YAML 解析、同 id 字段级合并、字段校验（`description` 缺失、`severity` 非法）、正则编译失败隔离、ReDoS 拦截、外部路径缺失与 YAML 格式错误降级
 - `MessageParserTest`：头体切分、无空行、只有头、null 输入、只按第一个空行切分
 - `<产品>RuleTest`：`rules/` 下每个产品 YAML 一个测试类，逐条覆盖该文件的规则，并用 `TestSupport` 里的普通业务流量素材做误报回归。`src/test/resources/rules/test.yaml` 没有单独的测试类，它的 `RC-TEST-*` 夹具由上面的通用测试覆盖

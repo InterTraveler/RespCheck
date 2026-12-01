@@ -59,6 +59,31 @@ ScanResult result = RespCheck.scan(requestMsg, responseMsg, "rules/mine/");
 
 `requestMsg` / `responseMsg` 传 `null` 表示不扫这一侧。
 
+## 重复扫描
+
+`RespCheck.scan()` 每次调用都会重新读取规则文件、重新编译正则。规则集越大、扫描次数越多，这部分重复加载的开销越明显，适合「改一次规则扫一次」。
+
+同一份规则集要扫很多条报文时，先构建一个扫描器复用：
+
+```java
+import com.intertraveler.respcheck.RespScanner;
+import com.intertraveler.respcheck.RespCheck;
+
+RespScanner scanner = RespCheck.scanner();                // 只用内置规则
+RespScanner scanner = RespCheck.scanner("rules/mine/");   // 内置 + 外部规则
+
+for (每条报文) {
+    ScanResult result = scanner.scan(requestMsg, responseMsg);
+}
+```
+
+规则集只在构建时加载一次，之后每次扫描只做匹配。规则集越大、扫的报文越多，省下来的重复加载开销越可观。
+
+几个约定：
+
+- 扫描器不可变，线程安全，可以直接交给多个线程共用
+- 外部规则文件在构建后被修改不会自动生效，需要重新构建扫描器；想改完立刻生效（热加载）就用 `RespCheck.scan()`
+
 ## 输出
 
 ```json
