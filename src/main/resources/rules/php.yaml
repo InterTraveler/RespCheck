@@ -60,12 +60,3 @@ rules:
     targets: ["request.headers"]
     patterns:
       - '(?i)/vendor/phpunit/phpunit/src/Util/PHP/eval-stdin\.php'
-
-  - id: RC-PHP-XXE
-    severity: high
-    category: exposure
-    description: '报文出现引用外部实体的 XML 声明，解析该 XML 的组件会读取本地文件或访问内网地址'
-    tags: ["cwe:CWE-611", "product:php", "method:payload"]
-    targets: ["request.body", "response.body"]
-    patterns:
-      - '(?i)<!ENTITY\s+\S{1,64}\s+(?:SYSTEM|PUBLIC)'

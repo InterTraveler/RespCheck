@@ -1,0 +1,42 @@
+# RespCheck 内置规则 —— XXE（XML 外部实体注入）
+#
+# 字段说明：
+#   id          必填，唯一，同时作为显示名
+#   severity    可选，critical / high / medium / low / info，缺省按 medium 处理
+#   category    可选，injection / deserialization / exposure / misconfig / authentication ...
+#   patterns    必填，命中正则，任一命中即命中
+#   description 可选，原样透传到输出
+#   excludes    可选，段级排除：该段内任意位置命中则该规则在此段不报
+#   targets     可选，限定扫描段，默认全部
+#   tags        可选，key:value 形式，原样透传到输出
+#
+# 这一组不绑定具体产品，成对给出两种证据：
+#   1. 请求侧 —— XML 里出现引用外部实体的声明
+#   2. 响应侧 —— /etc/passwd 真的被读了出来
+#
+# 两条规则语义不同（利用形态 / 结果证据），故拆成两条，用同一个 cwe: tag 关联。
+#
+version: 1
+
+rules:
+  - id: RC-GENERIC-XXE-ENTITY
+    severity: high
+    category: exposure
+    description: '报文出现引用外部实体的 XML 声明，解析该 XML 的组件会读取本地文件或访问内网地址'
+    tags: ["cwe:CWE-611", "method:payload", "product:generic"]
+    targets: ["request.body", "response.body"]
+    patterns:
+      - '(?i)<!ENTITY\s+[\w.-]{1,64}\s+(?:SYSTEM|PUBLIC)\b'
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
+
+  # XXE 的结果证据：/etc/passwd 真的被读出来了。
+  - id: RC-GENERIC-XXE-FILE-READ
+    severity: critical
+    category: exposure
+    description: '响应中出现 /etc/passwd 的解析结果，说明 XXE 已经把本地文件读了出来，攻击者可据此继续读取配置与应用源码'
+    tags: ["cwe:CWE-611", "cwe:CWE-200", "method:file-read", "product:generic"]
+    targets: ["response.body"]
+    patterns:
+      - '(?m)^root:x:0:0:'
+      - '(?m)^root:[\*!]:\d{1,4}:\d{1,4}:'

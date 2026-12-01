@@ -1,6 +1,6 @@
 # RespCheck 内置规则 —— 中间件与运维平台
 #
-# 覆盖：Nacos / Apache Druid / Jenkins / Elasticsearch / Arthas
+# 覆盖：Nacos / Apache Druid / Jenkins / Elasticsearch / H2 Database Console / Arthas
 #
 # 字段说明：
 #   id          必填，唯一，同时作为显示名
@@ -48,7 +48,7 @@ rules:
     targets: ["request.headers", "response.body"]
     patterns:
       - '(?i)/nacos/v1/auth/users'
-      - '(?i)"username"\s*:\s*"nacos"'
+      - '(?i)"username"\s*:\s*"nacos"\s*,\s*"password"\s*:'
 
   # ============ Apache Druid ============
 
@@ -68,11 +68,10 @@ rules:
   - id: RC-DRUID-JS-RCE
     severity: critical
     category: injection
-    description: '报文出现 Druid Sampler 接口或 javascript 类型的转换过滤器，符合 CVE-2021-25646 的 JavaScript 沙箱绕过特征，可执行任意系统命令'
+    description: '报文出现 Druid 的 javascript 类型转换过滤器或 Runtime 执行调用，符合 CVE-2021-25646 的 JavaScript 沙箱绕过特征，可执行任意系统命令'
     tags: ["cve:CVE-2021-25646", "cwe:CWE-94", "product:apache-druid", "method:payload"]
     targets: ["request.headers", "request.body", "response.body"]
     patterns:
-      - '(?i)/druid/indexer/v1/sampler'
       - '(?i)"type"\s*:\s*"javascript"'
       - '(?i)java\.lang\.Runtime\.getRuntime\(\)\.exec'
     excludes:
@@ -127,6 +126,46 @@ rules:
     patterns:
       - '(?i)"tagline"\s*:\s*"You Know, for Search"'
       - '(?i)"cluster_name"\s*:\s*"[^"]*"\s*,\s*"cluster_uuid"'
+
+  # CVE-2015-1427：script 字段交给 Groovy 引擎求值，可执行任意代码。
+  - id: RC-ELASTICSEARCH-GROOVY-RCE
+    severity: critical
+    category: injection
+    description: '报文出现以 groovy 为脚本语言或 GroovyScriptEngine 的调用，Elasticsearch 会把该脚本交给 Groovy 引擎求值，从而执行任意系统命令（CVE-2015-1427）'
+    tags: ["cve:CVE-2015-1427", "cwe:CWE-94", "product:elasticsearch", "method:payload"]
+    targets: ["request.headers", "request.body"]
+    patterns:
+      - '(?i)"lang"\s*:\s*"groovy"'
+      - '(?i)GroovyScriptEngine'
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
+
+  # ============ H2 Database Console ============
+
+  # H2 控制台本身就是个 SQL 客户端，暴露后可直连库、建表、跑函数。
+  - id: RC-H2-CONSOLE-EXPOSED
+    severity: high
+    category: exposure
+    description: 'H2 数据库控制台可达，H2 Console 自带 SQL 执行与建别名能力，暴露后可直接操作后端数据库'
+    tags: ["cwe:CWE-306", "product:h2-database", "method:exposure"]
+    targets: ["request.headers", "response.body"]
+    patterns:
+      - '(?im)^(?:GET|POST)\s+\S*/h2-console(?:/|\?)'
+      - '(?i)H2 Console'
+
+  # CVE-2021-42392：控制台允许建别名执行系统命令，或用 RUNSCRIPT 拉远程脚本。
+  - id: RC-H2-CONSOLE-RCE
+    severity: critical
+    category: injection
+    description: '报文出现 CREATE ALIAS EXE AS 或 RUNSCRIPT FROM 形式的 H2 SQL，H2 控制台会执行该语句从而落地系统命令（CVE-2021-42392）'
+    tags: ["cve:CVE-2021-42392", "cwe:CWE-94", "product:h2-database", "method:payload"]
+    targets: ["request.headers", "request.body"]
+    patterns:
+      - '(?i)\bCREATE\s+ALIAS\s+EXE\s+AS\b'
+      - '(?i)\bRUNSCRIPT\s+FROM\b'
+      - '(?i)\bINIT\s*=\s*RUNSCRIPT\b'
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
 
   # ============ Arthas ============
 

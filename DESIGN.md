@@ -100,7 +100,7 @@ public enum Severity {
 
 `ScanResult.ScanError` 的字段：`stage`、`source`、`ruleId`、`message`。
 
-- `stage` 只有三种：`rule_load`（文件读不到、YAML 解析不了）、`rule_validate`（规则字段不合法）、`rule_compile`（正则编译失败）
+- `stage` 只有三种：`rule_load`（文件读不到、YAML 解析不了）、`rule_validate`（规则字段不合法、同层文件之间规则 id 重复）、`rule_compile`（正则编译失败）
 - `source` 是内置规则文件名（如 `rules/log4j.yaml`）或外部规则路径
 - `ruleId` 无法确定时为 null，序列化时不输出该键
 
@@ -123,24 +123,33 @@ request.headers   request.body   response.headers   response.body
 
 ### 5.1 文件组织
 
-一个文件放一组规则，按产品分组，不按 CVE 拆。内置规则放在 `rules/` 目录下：
+一个文件放一组规则。分两个维度：**产品维度**（针对某个产品的一组规则）与**漏洞类型维度**（与产品无关的通用高危类型）。同一条规则只属于其中一个维度，一个文件只放一个维度，避免两类规则互相拖累，也避免单文件膨胀到无法单独维护。内置规则放在 `rules/` 目录下：
 
 ```
 rules/
-  log4j.yaml         # Apache Log4j2
-  shiro.yaml         # Apache Shiro
-  apache.yaml        # Apache HTTP Server / Tomcat
-  spring.yaml        # Spring / Spring Cloud
-  middleware.yaml    # Nacos / Druid / Jenkins / Elasticsearch / Arthas
-  exposure.yaml      # 敏感信息暴露、通用凭据与版本指纹
-  fastjson.yaml      # Alibaba Fastjson
-  struts2.yaml       # Apache Struts2
-  weblogic.yaml      # Oracle WebLogic Server
-  app-server.yaml    # JBoss / Jetty / JSF / Solr / GeoServer / OFBiz
-  php.yaml           # PHP / PHPUnit
-  thinkphp.yaml      # ThinkPHP
-  web-framework.yaml # Django / Rails / Flask
-  app-platform.yaml  # Grafana / Confluence / Kibana / Mongo Express 等
+  log4j.yaml          # Apache Log4j2
+  shiro.yaml          # Apache Shiro
+  apache.yaml         # Apache HTTP Server / Tomcat
+  spring.yaml         # Spring / Spring Cloud
+  middleware.yaml     # Nacos / Druid / Jenkins / Elasticsearch / H2 / Arthas
+  infrastructure.yaml # 容器编排与运维基础设施暴露：Docker / K8s / etcd / Consul ...
+  nginx.yaml          # Nginx
+  exposure.yaml       # 通用凭据、令牌与错误信息泄露
+  fastjson.yaml       # Alibaba Fastjson
+  struts2.yaml        # Apache Struts2
+  weblogic.yaml       # Oracle WebLogic Server
+  app-server.yaml     # JBoss / Jetty / JSF / Solr / GeoServer / OFBiz
+  php.yaml            # PHP / PHPUnit
+  thinkphp.yaml       # ThinkPHP
+  web-framework.yaml  # Django / Rails / Flask
+  app-platform.yaml   # Grafana / Confluence / Kibana / Mongo Express 等
+  ssrf.yaml           # SSRF：云元数据、协议走私
+  injection.yaml      # 注入：命令 / 模板 / 表达式 / 文件包含
+  deserialization.yaml # 不安全反序列化
+  xxe.yaml            # XML 外部实体注入
+  auth.yaml           # 令牌与认证缺陷
+  misconfig.yaml      # 安全配置缺陷
+  disclosure.yaml     # 敏感信息暴露
 ```
 
 测试夹具 `test.yaml` 不在内置规则目录里，放在 `src/test/resources/rules/`，只在测试期生效，不进入发布产物。
@@ -204,6 +213,16 @@ rulesPath 非空时读外部文件或目录，读取失败记 error，内置继�
 ```
 
 同 id 合并是字段级的：外部规则写了哪些字段就覆盖哪些字段，没写的沿用内置。
+
+三处 id 重复的处理方式各不相同：
+
+| 情况 | 处理 |
+|---|---|
+| 同一个文件里重复 | 静默合并，后出现的字段覆盖先出现的 |
+| 两个外部文件（或两个内置文件）之间重复 | 记一条 `rule_validate` 错误，规则仍按后覆盖前加载 |
+| 外部规则覆盖内置规则 | 静默合并，这是对外提供的能力 |
+
+中间那行是刻意加的诊断：规则文件一多（按漏洞类型拆开后有二十多个），拆分时残留的旧副本会让后一个文件静默顶掉前一个文件的字段 —— 规则看起来能加载，却少了一部分 pattern。这类错误很难从现象反推，必须在加载期报出来。
 
 这条链路是 `scan` 每次都要重跑的部分。`RespScanner` 只在构建时跑一次，之后复用 `bind` 的产物（`List<CompiledRule>`），其中每条规则已经持有编译好的 `Pattern`。加载耗时里 YAML 解析占九成以上、正则编译只占百分之几，所以要省就得省掉整条链路，只缓存编译好的正则没有意义。
 

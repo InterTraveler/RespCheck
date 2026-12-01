@@ -23,6 +23,7 @@ class AppServerRuleTest {
             "RC-JSF-VIEWSTATE-DESERIALIZATION",
             "RC-SOLR-DIH-SCRIPT",
             "RC-SOLR-VELOCITY-TEMPLATE",
+            "RC-SOLR-SSRF-REPLICATION",
             "RC-GEOSERVER-JIFFLE-INJECTION",
             "RC-GEOSERVER-WFS-EVAL",
             "RC-OFBIZ-XMLRPC-DESERIALIZATION",
@@ -101,6 +102,28 @@ class AppServerRuleTest {
         List<Finding> findings = TestSupport.findingsOf(result, "RC-SOLR-VELOCITY-TEMPLATE");
         assertFalse(findings.isEmpty());
         assertTrue(findings.get(0).getMatch().contains("v.template.custom"));
+    }
+
+    @Test
+    void matchesSolrReplicationHandler() {
+        String request = "GET /solr/demo/replication?command=details&wt=json HTTP/1.1\r\n"
+                + "Host: your-ip:8983\r\n\r\n";
+
+        ScanResult result = RespCheck.scan(request, null);
+
+        List<Finding> findings = TestSupport.findingsOf(result, "RC-SOLR-SSRF-REPLICATION");
+        assertEquals(1, findings.size());
+        assertEquals("request.headers", findings.get(0).getTargets().get(0));
+    }
+
+    @Test
+    void solrVelocityRuleIgnoresOrdinaryQuery() {
+        String request = "GET /solr/demo/select?q=iphone&wt=json HTTP/1.1\r\nHost: your-ip:8983\r\n\r\n";
+
+        ScanResult result = RespCheck.scan(request, null);
+
+        assertTrue(TestSupport.findingsOf(result, "RC-SOLR-VELOCITY-TEMPLATE").isEmpty(),
+                "普通 Solr 查询不应命中模板注入规则");
     }
 
     @Test

@@ -1,0 +1,39 @@
+# RespCheck 内置规则 —— 不安全反序列化
+#
+# 字段说明：
+#   id          必填，唯一，同时作为显示名
+#   severity    可选，critical / high / medium / low / info，缺省按 medium 处理
+#   category    可选，injection / deserialization / exposure / misconfig / authentication ...
+#   patterns    必填，命中正则，任一命中即命中
+#   description 可选，原样透传到输出
+#   excludes    可选，段级排除：该段内任意位置命中则该规则在此段不报
+#   targets     可选，限定扫描段，默认全部
+#   tags        可选，key:value 形式，原样透传到输出
+#
+# 这一组不绑定具体产品，只看报文里「无论什么产品都算高危」的反序列化利用形态：
+#   1. Java 序列化流的十六进制魔数 AC ED 00 05
+#   2. 常见 gadget 类名（CommonsCollections / BeanUtils / Groovy / C3P0 ...）
+#
+# base64 形态的序列化流由 RC-EXPOSURE-JAVA-SERIALIZED-OBJECT 负责。
+#
+version: 1
+
+rules:
+  # gadget 类名 + 序列化流魔数：命中即说明报文里存在 Java 反序列化利用点。
+  - id: RC-GENERIC-JAVA-DESERIALIZATION
+    severity: critical
+    category: deserialization
+    description: '报文出现 Java 序列化流的十六进制魔数或常见反序列化 gadget 类名，命中即意味着存在反序列化利用点，可落地任意代码执行'
+    tags: ["cwe:CWE-502", "method:payload", "product:generic"]
+    targets: ["request.headers", "request.body"]
+    patterns:
+      - '(?i)(?:^|[^0-9a-f])aced0005(?:[^0-9a-f]|$)'
+      - '(?i)\bac[ :\t]+ed[ :\t]+00[ :\t]+05\b'
+      - '(?i)org\.apache\.commons\.collections\d*\.(?:functors|invokers|map)'
+      - '(?i)org\.apache\.commons\.beanutils\.BeanComparator'
+      - '(?i)bsh\.(?:Interpreter|XThis)'
+      - '(?i)org\.codehaus\.groovy\.runtime\.(?:ConvertedClosure|MethodClosure)'
+      - '(?i)com\.mchange\.c3p0\.'
+      - '(?i)org\.apache\.xalan\.xsltc\.trax\.TemplatesImpl'
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'

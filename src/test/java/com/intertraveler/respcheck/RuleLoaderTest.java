@@ -52,7 +52,7 @@ class RuleLoaderTest {
 
     @Test
     void loadsBuiltinRulesWithoutErrors() {
-        List<ScanResult.ScanError> errors = new ArrayList<ScanResult.ScanError>();
+        List<ScanResult.ScanError> errors = new ArrayList<>();
 
         List<RuleLoader.CompiledRule> rules = RuleLoader.load(null, errors);
 
@@ -69,7 +69,7 @@ class RuleLoaderTest {
     /** 内置规则库里的每条规则都应写全 id、patterns 与 description。 */
     @Test
     void everyBuiltinRuleIsWellFormed() {
-        List<ScanResult.ScanError> errors = new ArrayList<ScanResult.ScanError>();
+        List<ScanResult.ScanError> errors = new ArrayList<>();
 
         List<RuleLoader.CompiledRule> rules = RuleLoader.load(null, errors);
 
@@ -86,7 +86,7 @@ class RuleLoaderTest {
 
     @Test
     void builtinRuleKeepsAllMetadata() {
-        List<ScanResult.ScanError> errors = new ArrayList<ScanResult.ScanError>();
+        List<ScanResult.ScanError> errors = new ArrayList<>();
 
         RuleLoader.CompiledRule rule = byId(RuleLoader.load(null, errors), "RC-JVM-LOG4J-JNDI");
 
@@ -108,7 +108,7 @@ class RuleLoaderTest {
                 + "    severity: low\n"
                 + "    patterns:\n"
                 + "      - 'only-this'\n").getBytes(StandardCharsets.UTF_8));
-        List<ScanResult.ScanError> errors = new ArrayList<ScanResult.ScanError>();
+        List<ScanResult.ScanError> errors = new ArrayList<>();
 
         List<RuleLoader.CompiledRule> rules = RuleLoader.load(file.toString(), errors);
 
@@ -142,7 +142,7 @@ class RuleLoaderTest {
                 + "    description: '外部规则 B'\n"
                 + "    patterns: ['bbb']\n").getBytes(StandardCharsets.UTF_8));
         Files.write(dir.resolve("ignored.txt"), "not a rule file".getBytes(StandardCharsets.UTF_8));
-        List<ScanResult.ScanError> errors = new ArrayList<ScanResult.ScanError>();
+        List<ScanResult.ScanError> errors = new ArrayList<>();
 
         List<RuleLoader.CompiledRule> rules = RuleLoader.load(dir.toString(), errors);
 
@@ -162,7 +162,7 @@ class RuleLoaderTest {
                 + "    patterns: ['aaa']\n"
                 + "  - id: RC-DUP\n"
                 + "    severity: high\n").getBytes(StandardCharsets.UTF_8));
-        List<ScanResult.ScanError> errors = new ArrayList<ScanResult.ScanError>();
+        List<ScanResult.ScanError> errors = new ArrayList<>();
 
         List<RuleLoader.CompiledRule> rules = RuleLoader.load(file.toString(), errors);
 
@@ -176,6 +176,40 @@ class RuleLoaderTest {
         assertEquals(1, dup.rule.getPatterns().size());
     }
 
+    /**
+     * 两个同层的文件定义同一个 id：后者的字段会静默顶掉前者，
+     * 这类错误（尤其是规则文件拆分后残留的旧副本）必须报出来，不能悄悄生效。
+     */
+    @Test
+    void duplicateIdAcrossFilesOfSameLayerIsReported(@TempDir Path dir) throws IOException {
+        Files.write(dir.resolve("a.yaml"), ("rules:\n"
+                + "  - id: RC-DUP-ACROSS\n"
+                + "    severity: low\n"
+                + "    category: exposure\n"
+                + "    description: '来自 a.yaml'\n"
+                + "    patterns: ['aaa']\n").getBytes(StandardCharsets.UTF_8));
+        Files.write(dir.resolve("b.yaml"), ("rules:\n"
+                + "  - id: RC-DUP-ACROSS\n"
+                + "    severity: high\n"
+                + "    category: exposure\n"
+                + "    description: '来自 b.yaml'\n"
+                + "    patterns: ['bbb']\n").getBytes(StandardCharsets.UTF_8));
+        List<ScanResult.ScanError> errors = new ArrayList<>();
+
+        List<RuleLoader.CompiledRule> rules = RuleLoader.load(dir.toString(), errors);
+
+        assertEquals(1, errors.size(), "跨文件重复 id 应记一条错误: " + errors);
+        assertEquals("rule_validate", errors.get(0).getStage());
+        assertEquals("RC-DUP-ACROSS", errors.get(0).getRuleId());
+        assertTrue(errors.get(0).getMessage().contains("duplicate rule id"), errors.get(0).getMessage());
+        // 规则仍然加载，后出现的字段覆盖先出现的
+        assertEquals(1, countById(rules, "RC-DUP-ACROSS"));
+        RuleLoader.CompiledRule compiledRule = byId(rules, "RC-DUP-ACROSS");
+        if (compiledRule != null) {
+            assertEquals(Rule.Severity.HIGH, compiledRule.rule.getSeverity());
+        }
+    }
+
     @Test
     void invalidRegexIsReportedAndRuleSkipped(@TempDir Path dir) throws IOException {
         Path file = dir.resolve("bad.yaml");
@@ -185,7 +219,7 @@ class RuleLoaderTest {
                 + "    category: exposure\n"
                 + "    description: '正则非法，应在编译阶段报错'\n"
                 + "    patterns: ['[unclosed']\n").getBytes(StandardCharsets.UTF_8));
-        List<ScanResult.ScanError> errors = new ArrayList<ScanResult.ScanError>();
+        List<ScanResult.ScanError> errors = new ArrayList<>();
 
         List<RuleLoader.CompiledRule> rules = RuleLoader.load(file.toString(), errors);
 
@@ -204,7 +238,7 @@ class RuleLoaderTest {
                 + "    category: exposure\n"
                 + "    description: 'severity 非法，应在反序列化阶段报错'\n"
                 + "    patterns: ['aaa']\n").getBytes(StandardCharsets.UTF_8));
-        List<ScanResult.ScanError> errors = new ArrayList<ScanResult.ScanError>();
+        List<ScanResult.ScanError> errors = new ArrayList<>();
 
         List<RuleLoader.CompiledRule> rules = RuleLoader.load(file.toString(), errors);
 
@@ -222,7 +256,7 @@ class RuleLoaderTest {
                 + "    severity: low\n"
                 + "    category: exposure\n"
                 + "    patterns: ['aaa']\n").getBytes(StandardCharsets.UTF_8));
-        List<ScanResult.ScanError> errors = new ArrayList<ScanResult.ScanError>();
+        List<ScanResult.ScanError> errors = new ArrayList<>();
 
         List<RuleLoader.CompiledRule> rules = RuleLoader.load(file.toString(), errors);
 
@@ -243,7 +277,7 @@ class RuleLoaderTest {
                 + "    category: exposure\n"
                 + "    description: '   '\n"
                 + "    patterns: ['aaa']\n").getBytes(StandardCharsets.UTF_8));
-        List<ScanResult.ScanError> errors = new ArrayList<ScanResult.ScanError>();
+        List<ScanResult.ScanError> errors = new ArrayList<>();
 
         List<RuleLoader.CompiledRule> rules = RuleLoader.load(file.toString(), errors);
 
@@ -260,7 +294,7 @@ class RuleLoaderTest {
                 + "  - id: RC-JVM-LOG4J-JNDI\n"
                 + "    description: ''\n"
                 + "    patterns: ['only-this']\n").getBytes(StandardCharsets.UTF_8));
-        List<ScanResult.ScanError> errors = new ArrayList<ScanResult.ScanError>();
+        List<ScanResult.ScanError> errors = new ArrayList<>();
 
         List<RuleLoader.CompiledRule> rules = RuleLoader.load(file.toString(), errors);
 
@@ -277,7 +311,7 @@ class RuleLoaderTest {
                 + "  - id: RC-MINIMAL\n"
                 + "    description: '只写必填字段的最简规则'\n"
                 + "    patterns: ['aaa']\n").getBytes(StandardCharsets.UTF_8));
-        List<ScanResult.ScanError> errors = new ArrayList<ScanResult.ScanError>();
+        List<ScanResult.ScanError> errors = new ArrayList<>();
 
         List<RuleLoader.CompiledRule> rules = RuleLoader.load(file.toString(), errors);
 
@@ -299,7 +333,7 @@ class RuleLoaderTest {
                 + "    category: exposure\n"
                 + "    description: '嵌套量词，应被 ReDoS 启发式拦下'\n"
                 + "    patterns: ['(a+)+$']\n").getBytes(StandardCharsets.UTF_8));
-        List<ScanResult.ScanError> errors = new ArrayList<ScanResult.ScanError>();
+        List<ScanResult.ScanError> errors = new ArrayList<>();
 
         List<RuleLoader.CompiledRule> rules = RuleLoader.load(file.toString(), errors);
 
@@ -310,7 +344,7 @@ class RuleLoaderTest {
 
     @Test
     void missingExternalPathIsReportedButBuiltinStillLoads() {
-        List<ScanResult.ScanError> errors = new ArrayList<ScanResult.ScanError>();
+        List<ScanResult.ScanError> errors = new ArrayList<>();
 
         List<RuleLoader.CompiledRule> rules = RuleLoader.load("no/such/path.yaml", errors);
 
@@ -324,7 +358,7 @@ class RuleLoaderTest {
     void malformedYamlIsReportedButBuiltinStillLoads(@TempDir Path dir) throws IOException {
         Path file = dir.resolve("broken.yaml");
         Files.write(file, "rules: [ unclosed".getBytes(StandardCharsets.UTF_8));
-        List<ScanResult.ScanError> errors = new ArrayList<ScanResult.ScanError>();
+        List<ScanResult.ScanError> errors = new ArrayList<>();
 
         List<RuleLoader.CompiledRule> rules = RuleLoader.load(file.toString(), errors);
 

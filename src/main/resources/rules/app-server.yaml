@@ -82,14 +82,25 @@ rules:
   - id: RC-SOLR-VELOCITY-TEMPLATE
     severity: critical
     category: injection
-    description: 'Solr 的响应写出器被切到 velocity 且请求指定了自定义模板，Velocity 模板可调用任意 Java 类与方法（CVE-2019-17558）'
+    description: 'Solr 的响应写出器被切到 velocity 且请求指定了自定义模板或本地资源文件，Velocity 模板可调用任意 Java 类与方法（CVE-2019-17558）'
     tags: ["cve:CVE-2019-17558", "cwe:CWE-94", "product:solr", "method:payload"]
     targets: ["request.headers", "request.body"]
     patterns:
       - '(?i)v\.template\.custom=[^&\s]{0,800}class\.forName'
-      - '(?i)params\.resource\.loader\.enabled'
+      - '(?i)params\.resource\.loader\.file\s*=\s*file://'
+      - '(?i)params\.resource\.loader\.enabled\s*=\s*true[^&\s]{0,200}file://'
     excludes:
       - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
+
+  # CVE-2021-27905：replication handler 可让 Solr 代服务端发起任意请求。
+  - id: RC-SOLR-SSRF-REPLICATION
+    severity: high
+    category: exposure
+    description: '请求访问 Solr 的 replication handler 并带命令参数，该接口会代替服务端发起 HTTP 请求，是 CVE-2021-27905 未授权 SSRF 的入口'
+    tags: ["cve:CVE-2021-27905", "cwe:CWE-918", "product:solr", "method:payload"]
+    targets: ["request.headers"]
+    patterns:
+      - '(?im)^(?:GET|POST)\s+\S*/solr/[\w.-]+/replication\?[^&\s]*command='
 
   # ============ GeoServer ============
 

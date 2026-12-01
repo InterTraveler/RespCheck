@@ -1,0 +1,82 @@
+# RespCheck 内置规则 —— 注入
+#
+# 字段说明：
+#   id          必填，唯一，同时作为显示名
+#   severity    可选，critical / high / medium / low / info，缺省按 medium 处理
+#   category    可选，injection / deserialization / exposure / misconfig / authentication ...
+#   patterns    必填，命中正则，任一命中即命中
+#   description 可选，原样透传到输出
+#   excludes    可选，段级排除：该段内任意位置命中则该规则在此段不报
+#   targets     可选，限定扫描段，默认全部
+#   tags        可选，key:value 形式，原样透传到输出
+#
+# 这一组不绑定具体产品，只看报文里「无论什么产品都算高危」的注入形态：
+#   1. 命令注入 —— 命令分隔符或命令替换符后紧跟系统命令
+#   2. 模板注入 —— 模板引擎的求值语法
+#   3. 表达式注入 —— 表达式语言的数字运算求值式
+#   4. 文件包含 —— PHP filter 链把源码变换后当代码执行
+#
+# 判定原则：宁可漏报也不要误报。
+# 「正常业务也会出现的字符串」不能单独作为 pattern，
+# 必须是利用形态本身（管道符接命令、模板求值语法）才报。
+#
+version: 1
+
+rules:
+  # 命令注入的典型形态：分隔符或命令替换符后面紧跟系统命令。
+  - id: RC-GENERIC-CMD-INJECTION
+    severity: critical
+    category: injection
+    description: '参数中出现命令分隔符或命令替换符并紧跟系统命令，命中即意味着命令注入可利用，可直接执行任意系统命令'
+    tags: ["cwe:CWE-78", "method:payload", "product:generic"]
+    targets: ["request.headers", "request.body"]
+    patterns:
+      - '(?i)(?:;|\|\||&&)\s*(?:cat|ls|whoami|uname|id|wget|curl|nc|ping)(?:\s|%20)+(?:\/|https?://|\$|[a-z]:\\)'
+      - '(?i)(?:;|\|\||&&)\s*(?:whoami|id)\b(?:\s|$)'
+      - '(?i)\$\(\s*(?:cat|ls|whoami|uname|id|wget|curl|nc|ping)\b'
+      - '(?i)`\s*(?:cat|ls|whoami|uname|id|wget|curl|nc|ping)\b'
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
+
+  # 模板注入：双大括号求值、FreeMarker 指令、Thymeleaf 预处理表达式。
+  # 只扫请求侧 —— 响应里的 {{ }} 多半是前端框架的模板插值，不是漏洞。
+  - id: RC-GENERIC-TEMPLATE-INJECTION
+    severity: critical
+    category: injection
+    description: '请求中出现模板引擎的求值语法，命中即意味着用户输入被当模板渲染，可借此读取服务端文件与执行命令'
+    tags: ["cwe:CWE-1336", "cwe:CWE-94", "method:payload", "product:generic"]
+    targets: ["request.headers", "request.body"]
+    patterns:
+      - '(?i)\{\{\s*[\w''".\[\]]{1,40}\s*\*\s*[\w''".\[\]]{1,40}\s*\}\}'
+      - '(?i)\{\{\s*(?:config|self|request|session|cycler|joiner|namespace|lipsum|dict)\b'
+      - '(?i)(?:<#|%3C%23)(?:assign|setting|macro|list)\b'
+      - '(?i)\{\%\s*(?:for|if|set|block|extends|include)\b'
+      - '(?i)__\$\{[^}]{1,80}\}'
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
+
+  # 表达式语言求值：${7*7} / #{7*7}。
+  - id: RC-GENERIC-EL-INJECTION
+    severity: critical
+    category: injection
+    description: '请求中出现表达式语言的数字运算求值式，命中即意味着表达式注入可利用，可读取服务端上下文或调用任意方法'
+    tags: ["cwe:CWE-917", "method:payload", "product:generic"]
+    targets: ["request.headers", "request.body"]
+    patterns:
+      - '(?i)\$\{\s*\d{1,10}\s*[*+]\s*\d{1,10}\s*\}'
+      - '(?i)#\{\s*\d{1,10}\s*[*+]\s*\d{1,10}\s*\}'
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
+
+  # PHP filter 链：把 PHP 源码经 filter 变换后当代码执行。
+  - id: RC-GENERIC-PHP-FILTER-CHAIN
+    severity: critical
+    category: inclusion
+    description: '报文出现 php://filter 过滤器链，PHP 会把目标文件经该链变换后当代码执行，是本地文件包含升级为 RCE 的常用手段'
+    tags: ["cwe:CWE-98", "cwe:CWE-1336", "method:payload", "product:generic"]
+    targets: ["request.headers", "request.body"]
+    patterns:
+      - '(?i)php://filter/[^"\s]{0,200}resource='
+      - '(?i)php://filter/[^"\s]{0,200}convert\.base64-encode'
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'

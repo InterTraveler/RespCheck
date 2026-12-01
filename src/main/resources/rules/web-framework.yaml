@@ -79,4 +79,3 @@ rules:
     targets: ["request.headers", "request.body", "response.body"]
     patterns:
       - '(?i)__subclasses__\(\)'
-      - '(?i)\{\{\s*\d+\s*\*\s*\d+\s*\}\}'

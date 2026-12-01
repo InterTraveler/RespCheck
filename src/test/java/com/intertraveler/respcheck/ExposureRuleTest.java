@@ -16,6 +16,32 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class ExposureRuleTest {
 
+    private static final String[] RULE_IDS = {
+            "RC-EXPOSURE-AWS-ACCESS-KEY",
+            "RC-EXPOSURE-AWS-SECRET-KEY",
+            "RC-EXPOSURE-GITHUB-TOKEN",
+            "RC-EXPOSURE-SLACK-TOKEN",
+            "RC-EXPOSURE-OPENAI-KEY",
+            "RC-EXPOSURE-PRIVATE-KEY",
+            "RC-EXPOSURE-DB-CREDENTIALS",
+            "RC-EXPOSURE-PASSWORD-FIELD",
+            "RC-EXPOSURE-GITLAB-TOKEN",
+            "RC-EXPOSURE-GOOGLE-API-KEY",
+            "RC-EXPOSURE-ALIYUN-ACCESS-KEY",
+            "RC-EXPOSURE-TENCENT-ACCESS-KEY",
+            "RC-EXPOSURE-WEBHOOK-TOKEN",
+            "RC-EXPOSURE-NPM-TOKEN",
+            "RC-EXPOSURE-STRIPE-SECRET",
+            "RC-EXPOSURE-GCP-SERVICE-ACCOUNT",
+            "RC-EXPOSURE-JAVA-SERIALIZED-OBJECT",
+            "RC-EXPOSURE-SQL-ERROR",
+            "RC-EXPOSURE-JAVA-STACKTRACE",
+            "RC-EXPOSURE-DEBUG-PAGE",
+            "RC-EXPOSURE-SWAGGER-UI",
+            "RC-EXPOSURE-GIT-DIRECTORY",
+            "RC-EXPOSURE-ENV-FILE",
+    };
+
     /** 云厂商与平台凭据。 */
 
     @Test
@@ -130,6 +156,17 @@ class ExposureRuleTest {
     }
 
     @Test
+    void placeholderPasswordIsNotReported() {
+        String response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n"
+                + "{\"username\":\"admin\",\"password\":\"changeme\"}";
+
+        ScanResult result = RespCheck.scan(null, response);
+
+        assertTrue(TestSupport.findingsOf(result, "RC-EXPOSURE-PASSWORD-FIELD").isEmpty(),
+                "占位符口令不应报出");
+    }
+
+    @Test
     void passwordFieldRuleDoesNotMatchRequestBody() {
         String request = "POST /login HTTP/1.1\r\n\r\n{\"username\":\"admin\",\"password\":\"plaintext\"}";
 
@@ -139,17 +176,178 @@ class ExposureRuleTest {
                 "该规则限定在 response.body");
     }
 
-    /** 会话与序列化数据。 */
+    /** 新增的令牌类型。 */
 
     @Test
-    void matchesJwt() {
-        String response = "HTTP/1.1 200 OK\r\n\r\n"
-                + "{\"token\":\"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U\"}";
+    void matchesGitLabToken() {
+        String response = "HTTP/1.1 200 OK\r\n\r\nprivate_token=glpat-Ab3dEf9hIjKlMnOpQrStUvWxYz0123456789";
 
         ScanResult result = RespCheck.scan(null, response);
 
-        assertEquals(1, TestSupport.findingsOf(result, "RC-EXPOSURE-JWT").size());
+        assertEquals(1, TestSupport.findingsOf(result, "RC-EXPOSURE-GITLAB-TOKEN").size());
     }
+
+    @Test
+    void doesNotMatchShortGitLabToken() {
+        String response = "HTTP/1.1 200 OK\r\n\r\nprivate_token=glpat-short";
+
+        ScanResult result = RespCheck.scan(null, response);
+
+        assertTrue(TestSupport.findingsOf(result, "RC-EXPOSURE-GITLAB-TOKEN").isEmpty());
+    }
+
+    @Test
+    void matchesGoogleApiKey() {
+        String response = "HTTP/1.1 200 OK\r\n\r\nkey=AIza0123456789abcdefghijklmnopqrstuvwxy";
+
+        ScanResult result = RespCheck.scan(null, response);
+
+        assertEquals(1, TestSupport.findingsOf(result, "RC-EXPOSURE-GOOGLE-API-KEY").size());
+    }
+
+    @Test
+    void doesNotMatchShortGoogleApiKey() {
+        String response = "HTTP/1.1 200 OK\r\n\r\nkey=AIzaShort";
+
+        ScanResult result = RespCheck.scan(null, response);
+
+        assertTrue(TestSupport.findingsOf(result, "RC-EXPOSURE-GOOGLE-API-KEY").isEmpty());
+    }
+
+    @Test
+    void matchesAliyunAccessKey() {
+        String response = "HTTP/1.1 200 OK\r\n\r\naccess_key_id=LTAI5tR8kPqW2zXcVb";
+
+        ScanResult result = RespCheck.scan(null, response);
+
+        assertEquals(1, TestSupport.findingsOf(result, "RC-EXPOSURE-ALIYUN-ACCESS-KEY").size());
+    }
+
+    @Test
+    void doesNotMatchShortAliyunAccessKey() {
+        String response = "HTTP/1.1 200 OK\r\n\r\naccess_key_id=LTAIshort";
+
+        ScanResult result = RespCheck.scan(null, response);
+
+        assertTrue(TestSupport.findingsOf(result, "RC-EXPOSURE-ALIYUN-ACCESS-KEY").isEmpty());
+    }
+
+    @Test
+    void matchesTencentSecretId() {
+        String response = "HTTP/1.1 200 OK\r\n\r\nsecret_id=AKIDz8krPqW2zXcVbNm4sT7uY";
+
+        ScanResult result = RespCheck.scan(null, response);
+
+        assertEquals(1, TestSupport.findingsOf(result, "RC-EXPOSURE-TENCENT-ACCESS-KEY").size());
+    }
+
+    @Test
+    void doesNotMatchShortTencentSecretId() {
+        String response = "HTTP/1.1 200 OK\r\n\r\nsecret_id=AKIDshort";
+
+        ScanResult result = RespCheck.scan(null, response);
+
+        assertTrue(TestSupport.findingsOf(result, "RC-EXPOSURE-TENCENT-ACCESS-KEY").isEmpty());
+    }
+
+    @Test
+    void matchesSlackWebhookUrl() {
+        String response = "HTTP/1.1 200 OK\r\n\r\n"
+                + "callback=https://hooks.slack.com/services/T00000000/B00000000/"
+                + "XXXXXXXXXXXXXXXXXXXXXXXX";
+
+        ScanResult result = RespCheck.scan(null, response);
+
+        assertEquals(1, TestSupport.findingsOf(result, "RC-EXPOSURE-WEBHOOK-TOKEN").size());
+    }
+
+    @Test
+    void matchesDiscordWebhookUrl() {
+        String response = "HTTP/1.1 200 OK\r\n\r\n"
+                + "callback=https://discord.com/api/webhooks/123456789012345678/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789";
+
+        ScanResult result = RespCheck.scan(null, response);
+
+        assertEquals(1, TestSupport.findingsOf(result, "RC-EXPOSURE-WEBHOOK-TOKEN").size());
+    }
+
+    @Test
+    void matchesTelegramBotToken() {
+        String response = "HTTP/1.1 200 OK\r\n\r\nbot_token=123456789:AAHqwertyuiopasdfghjklzxcvbnm123456";
+
+        ScanResult result = RespCheck.scan(null, response);
+
+        assertEquals(1, TestSupport.findingsOf(result, "RC-EXPOSURE-WEBHOOK-TOKEN").size());
+    }
+
+    @Test
+    void doesNotMatchOrdinaryCallbackUrl() {
+        String response = "HTTP/1.1 200 OK\r\n\r\ncallback=https://example.com/notify/order";
+
+        ScanResult result = RespCheck.scan(null, response);
+
+        assertTrue(TestSupport.findingsOf(result, "RC-EXPOSURE-WEBHOOK-TOKEN").isEmpty());
+    }
+
+    @Test
+    void matchesNpmToken() {
+        String response = "HTTP/1.1 200 OK\r\n\r\n"
+                + "//registry.npmjs.org/:_authToken=npm_0123456789abcdefghijklmnopqrstuvwxyz";
+
+        ScanResult result = RespCheck.scan(null, response);
+
+        assertEquals(1, TestSupport.findingsOf(result, "RC-EXPOSURE-NPM-TOKEN").size());
+    }
+
+    @Test
+    void doesNotMatchShortNpmToken() {
+        String response = "HTTP/1.1 200 OK\r\n\r\n//registry.npmjs.org/:_authToken=npm_short";
+
+        ScanResult result = RespCheck.scan(null, response);
+
+        assertTrue(TestSupport.findingsOf(result, "RC-EXPOSURE-NPM-TOKEN").isEmpty());
+    }
+
+    @Test
+    void matchesStripeSecretKey() {
+        String response = "HTTP/1.1 200 OK\r\n\r\nSTRIPE_SECRET_KEY=sk_live_"
+                + "4eC39HqLyjWDarjtT1zdp7dc";
+
+        ScanResult result = RespCheck.scan(null, response);
+
+        assertEquals(1, TestSupport.findingsOf(result, "RC-EXPOSURE-STRIPE-SECRET").size());
+    }
+
+    @Test
+    void doesNotMatchShortStripeSecretKey() {
+        String response = "HTTP/1.1 200 OK\r\n\r\nSTRIPE_SECRET_KEY=sk_live_short";
+
+        ScanResult result = RespCheck.scan(null, response);
+
+        assertTrue(TestSupport.findingsOf(result, "RC-EXPOSURE-STRIPE-SECRET").isEmpty());
+    }
+
+    @Test
+    void matchesGcpServiceAccount() {
+        String response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n"
+                + "{\"type\":\"service_account\",\"private_key_id\":\"0123456789abcdef0123456789abcdef01234567\"}";
+
+        ScanResult result = RespCheck.scan(null, response);
+
+        assertFalse(TestSupport.findingsOf(result, "RC-EXPOSURE-GCP-SERVICE-ACCOUNT").isEmpty());
+    }
+
+    @Test
+    void doesNotMatchOrdinaryJsonTypeField() {
+        String response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n"
+                + "{\"type\":\"order\",\"id\":88123}";
+
+        ScanResult result = RespCheck.scan(null, response);
+
+        assertTrue(TestSupport.findingsOf(result, "RC-EXPOSURE-GCP-SERVICE-ACCOUNT").isEmpty());
+    }
+
+    /** 会话与序列化数据。 */
 
     @Test
     void matchesJavaSerializedObjectBase64() {
@@ -175,6 +373,17 @@ class ExposureRuleTest {
     }
 
     @Test
+    void sqlErrorRuleDoesNotMatchRequestBody() {
+        String request = "POST /search HTTP/1.1\r\n\r\n"
+                + "{\"q\":\"You have an error in your SQL syntax\"}";
+
+        ScanResult result = RespCheck.scan(request, null);
+
+        assertTrue(TestSupport.findingsOf(result, "RC-EXPOSURE-SQL-ERROR").isEmpty(),
+                "报错回显只发生在响应侧，规则已限定到响应段");
+    }
+
+    @Test
     void matchesJavaStackTrace() {
         String response = "HTTP/1.1 500 Internal Server Error\r\n\r\n"
                 + "java.lang.NullPointerException\n\tat com.example.Service.handle(Service.java:42)";
@@ -187,6 +396,17 @@ class ExposureRuleTest {
     }
 
     @Test
+    void javaStackTraceRuleDoesNotMatchRequestBody() {
+        String request = "POST /echo HTTP/1.1\r\n\r\n"
+                + "{\"msg\":\"java.lang.NullPointerException at com.example.Service.handle(Service.java:42)\"}";
+
+        ScanResult result = RespCheck.scan(request, null);
+
+        assertTrue(TestSupport.findingsOf(result, "RC-EXPOSURE-JAVA-STACKTRACE").isEmpty(),
+                "异常栈出现在请求体里只是业务数据，不应命中");
+    }
+
+    @Test
     void matchesPythonTraceback() {
         String response = "HTTP/1.1 500 Internal Server Error\r\n\r\n"
                 + "Traceback (most recent call last):\n  File \"/app/main.py\", line 10, in <module>";
@@ -194,6 +414,17 @@ class ExposureRuleTest {
         ScanResult result = RespCheck.scan(null, response);
 
         assertEquals(1, TestSupport.findingsOf(result, "RC-EXPOSURE-DEBUG-PAGE").size());
+    }
+
+    @Test
+    void debugPageRuleDoesNotMatchRequestBody() {
+        String request = "POST /echo HTTP/1.1\r\n\r\n"
+                + "{\"msg\":\"PHP Warning: include(): failed to open stream\"}";
+
+        ScanResult result = RespCheck.scan(request, null);
+
+        assertTrue(TestSupport.findingsOf(result, "RC-EXPOSURE-DEBUG-PAGE").isEmpty(),
+                "调试文本出现在请求体里只是业务数据，不应命中");
     }
 
     /** 目录与文件暴露。 */
@@ -246,6 +477,15 @@ class ExposureRuleTest {
         assertEquals(1, TestSupport.findingsOf(result, "RC-EXPOSURE-ENV-FILE").size());
     }
 
+    /** 误报回归。 */
+
+    @Test
+    void ordinaryTrafficTriggersNoRule() {
+        ScanResult result = TestSupport.scanOrdinaryTraffic();
+
+        TestSupport.assertNoneMatched(result, RULE_IDS);
+    }
+
     /** 元数据。 */
 
     @Test
@@ -256,7 +496,7 @@ class ExposureRuleTest {
         assertEquals(Rule.Severity.CRITICAL, rule.getSeverity());
         assertEquals("credentials", rule.getCategory());
         assertTrue(rule.getTags().contains("cwe:CWE-798"), rule.getTags().toString());
-        assertTrue(rule.getDescription().length() > 0);
+        assertFalse(rule.getDescription().isEmpty());
     }
 
     @Test
@@ -267,5 +507,21 @@ class ExposureRuleTest {
         assertEquals(Rule.Severity.CRITICAL, rule.getSeverity());
         assertEquals("deserialization", rule.getCategory());
         assertTrue(rule.getTargets().isEmpty(), "未限定 targets 时应扫描全部扫描段");
+    }
+
+    @Test
+    void errorLeakRulesAreLimitedToResponseSections() {
+        for (String ruleId : new String[]{
+                "RC-EXPOSURE-SQL-ERROR", "RC-EXPOSURE-JAVA-STACKTRACE", "RC-EXPOSURE-DEBUG-PAGE"}) {
+            Rule rule = TestSupport.loadRule(ruleId);
+            assertNotNull(rule, ruleId);
+            assertFalse(rule.getTargets().contains("request.body"), ruleId + " 不应扫请求体");
+            assertFalse(rule.getTargets().contains("request.headers"), ruleId + " 不应扫请求头");
+        }
+    }
+
+    @Test
+    void everyRuleCarriesProductTagAndDescription() {
+        TestSupport.assertProductMetadataPresent(RULE_IDS);
     }
 }

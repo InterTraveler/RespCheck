@@ -1,0 +1,209 @@
+# RespCheck 内置规则 —— 容器编排与运维基础设施暴露
+#
+# 覆盖：Docker / Kubernetes / etcd / Consul / Jolokia / Prometheus / Redis
+#       / MongoDB / Memcached / RabbitMQ
+#
+# 字段说明：
+#   id          必填，唯一，同时作为显示名
+#   severity    可选，critical / high / medium / low / info，缺省按 medium 处理
+#   category    可选，injection / deserialization / fingerprint / version / exposure ...
+#   patterns    必填，命中正则，任一命中即命中
+#   description 可选，原样透传到输出
+#   excludes    可选，段级排除：该段内任意位置命中则该规则在此段不报
+#   targets     可选，限定扫描段，默认全部
+#   tags        可选，key:value 形式，原样透传到输出
+#
+# 这一组的共性：管理面与数据面协议默认不鉴权，一旦被反向代理放到公网，
+# 等于把容器逃逸、集群接管、缓存读写这些后门直接敞开。
+#
+# 判定原则：只认协议特有的响应结构（字段名、握手串、统计行）与明确的利用载荷形态，
+# 不认裸路径与泛化关键字，避免正常运维探测造成误报。
+#
+version: 1
+
+rules:
+  # ============ Docker ============
+
+  # Docker 守护进程的 Remote API 与镜像仓库接口都不带鉴权，能读到就等于能接管宿主机。
+  - id: RC-DOCKER-API-EXPOSED
+    severity: critical
+    category: exposure
+    description: '响应中出现 Docker 接口的专有结构（Docker-Distribution-Api-Version 头、/info 的 Containers 与 Images 组合、或容器列表里的 64 位容器 ID），说明 Docker 守护进程或镜像仓库接口已对外开放且未见鉴权，攻击者可据此枚举容器与镜像乃至接管宿主机'
+    tags: ["cwe:CWE-306", "product:docker", "method:exposure"]
+    targets: ["response.headers", "response.body"]
+    patterns:
+      - '(?im)^Docker-Distribution-Api-Version:[ \t]*registry/'
+      - '(?s)"Containers"\s*:\s*\d+.{0,200}?"Images"\s*:\s*\d+'
+      - '"Id"\s*:\s*"[0-9a-f]{64}"\s*,\s*"Names"\s*:'
+
+  # exec/create 接口可指定特权模式与宿主目录挂载，是容器逃逸最直接的落点。
+  - id: RC-DOCKER-API-EXEC
+    severity: critical
+    category: injection
+    description: '请求中出现 Docker API 的 exec 端点，或 HostConfig 的特权模式、宿主目录挂载、shell 命令等逃逸参数，可直接在容器内执行命令并以特权模式挂载宿主目录，等同于一次容器逃逸'
+    tags: ["cwe:CWE-269", "cwe:CWE-78", "product:docker", "method:payload"]
+    targets: ["request.headers", "request.body"]
+    patterns:
+      - '(?im)^(?:POST|GET)\s+(?:/v[0-9.]+)?/containers/[0-9a-z]{12,}/exec\b'
+      - '(?s)"HostConfig"\s*:\s*\{.{0,600}?"Privileged"\s*:\s*true'
+      - '(?s)"Binds"\s*:\s*\[\s*"/(?:etc|root|home|var/run|proc|sys|dev)(?:/[^"]{0,64})?"\s*:'
+      - '(?s)"Binds"\s*:\s*\[\s*"/:[^"]{0,64}"'
+      - '(?s)"AttachStdin"\s*:\s*(?:true|false).{0,400}?"Cmd"\s*:\s*\[[^\]]{0,120}"(?:/bin/(?:ba)?sh|/bin/zsh|cmd\.exe|powershell)'
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
+
+  # ============ Kubernetes ============
+
+  # API Server 一旦对外，ServiceAccount 令牌与全部 Secret 都会被读到。
+  - id: RC-KUBERNETES-API-EXPOSED
+    severity: critical
+    category: exposure
+    description: '响应中出现 Kubernetes API 的资源类型或未授权状态结构，或请求打到 API Server 的命名空间与密钥接口，说明 API Server 对外可达且未启用鉴权，攻击者可读取集群全部配置、Secret 与 Pod 清单'
+    tags: ["cwe:CWE-306", "product:kubernetes", "method:exposure"]
+    targets: ["request.headers", "response.body"]
+    patterns:
+      - '"kind"\s*:\s*"(?:APIVersions|NamespaceList|SecretList|ConfigMapList|PodList|ServiceList|EndpointsList)"'
+      - '(?s)"kind"\s*:\s*"Status".{0,400}?"reason"\s*:\s*"Unauthorized"'
+      - '(?im)^(?:GET|POST|LIST|DELETE)\s+/api/v1/(?:namespaces|secrets|configmaps)(?:[/?\s]|$)'
+
+  # kubeconfig 里带着集群 CA 与客户端私钥，拿到即等同集群账号。
+  - id: RC-KUBECONFIG-EXPOSED
+    severity: critical
+    category: credentials
+    description: '报文中出现 kubeconfig 的 YAML 结构或客户端证书与 CA 的 base64 数据，持有该文件即可用集群内身份登录 API Server 并接管全部工作负载'
+    tags: ["cwe:CWE-798", "cwe:CWE-312", "product:kubernetes", "method:credential-leak"]
+    targets: ["request.headers", "request.body", "response.body"]
+    patterns:
+      - '(?s)(?=.*?\bclusters\s*:)(?=.*?\busers\s*:)apiVersion:\s*v1\b'
+      - '(?m)^certificate-authority-data:\s*[A-Za-z0-9+/=]{40,}'
+      - '(?m)^client-(?:key|certificate)-data:\s*[A-Za-z0-9+/=]{40,}'
+
+  # ============ etcd ============
+
+  # etcd 存着所有集群配置与 Secret，v2 的键空间接口更是完全裸奔。
+  - id: RC-ETCD-EXPOSED
+    severity: critical
+    category: exposure
+    description: '报文中出现 etcd 服务端的版本与集群标识字段，或请求打到 etcd 的键空间与认证接口，说明 etcd 未开鉴权即对外可达，攻击者可读取甚至改写集群全部配置与密钥'
+    tags: ["cwe:CWE-306", "product:etcd", "method:exposure"]
+    targets: ["request.headers", "response.body"]
+    patterns:
+      - '"etcdserver"\s*:\s*"'
+      - '"etcd[_]?version"\s*:\s*"'
+      - '(?im)^(?:GET|POST|PUT|DELETE)\s+/v2/keys/'
+      - '(?im)^(?:GET|POST)\s+/v3/auth/'
+
+  # ============ Consul ============
+
+  # 服务注册信息本身就等于内网拓扑，递归读键空间还能拿到全部配置。
+  - id: RC-CONSUL-EXPOSED
+    severity: high
+    category: exposure
+    description: '响应中出现 Consul agent 自述结构里的机房与节点名，或请求递归读取 /v1/kv 键空间，说明服务发现接口对外可达且未启用 ACL，可读出注册的全部服务与配置'
+    tags: ["cwe:CWE-306", "product:consul", "method:exposure"]
+    targets: ["request.headers", "response.body"]
+    patterns:
+      - '(?s)"Datacenter"\s*:\s*"[^"]*".{0,600}?"NodeName"\s*:\s*"[^"]*"'
+      - '(?im)^(?:GET|POST)\s+/v1/kv/\S*[?&]recurse'
+
+  # ============ Jolokia ============
+
+  # Jolokia 的 exec/create 能直接调起目标 JVM 里的 MBean 操作。
+  - id: RC-JOLOKIA-EXEC
+    severity: critical
+    category: injection
+    description: '报文中出现 Jolokia 的 exec 或 create 调用类型及其 mbean 目标，或打到 Jolokia 的执行端点，Jolokia 可借此调用目标 JVM 内的 MBean 操作与远程代码执行接口，等同于一次远程命令执行'
+    tags: ["cwe:CWE-94", "product:jolokia", "method:payload"]
+    targets: ["request.headers", "request.body"]
+    patterns:
+      - '(?s)(?="type"\s*:\s*"exec")(?=.*?"mbean"\s*:)"type"\s*:\s*"exec"'
+      - '(?s)(?="type"\s*:\s*"create")(?=.*?"mbean"\s*:)"type"\s*:\s*"create"'
+      - '(?im)^(?:GET|POST)\s+/jolokia/(?:exec|create)\b'
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
+
+  # ============ Prometheus ============
+
+  # 抓取目标列表会把全部被监控的内部地址与标签吐出来。
+  - id: RC-PROMETHEUS-EXPOSED
+    severity: medium
+    category: exposure
+    description: '响应中出现 Prometheus 抓取目标结构的 scrapePool 与 scrapeUrl 字段，说明监控指标接口对外可达且未做鉴权，攻击者可获知全部被监控的内部地址与标签'
+    tags: ["cwe:CWE-200", "product:prometheus", "method:exposure"]
+    targets: ["response.body"]
+    patterns:
+      - '"scrapePool"\s*:\s*"[^"]*"'
+      - '"scrapeUrl"\s*:\s*"https?://[^"]*"'
+      - '"activeTargets"\s*:\s*\['
+
+  # ============ Redis ============
+
+  # 没设口令的 Redis 就是裸奔的缓存，缓存里通常还躺着会话令牌。
+  - id: RC-REDIS-UNAUTH-EXPOSED
+    severity: critical
+    category: exposure
+    description: '报文中出现 Redis 协议专有的 NOAUTH 错误或 INFO 里的版本与运行模式字段，说明 Redis 端口对外可达且未设置口令，攻击者可读写缓存内容并用其中的会话令牌冒充用户'
+    tags: ["cwe:CWE-306", "product:redis", "method:exposure"]
+    targets: ["request.headers", "response.headers", "response.body"]
+    patterns:
+      - '(?m)^-NOAUTH\b'
+      - '(?m)^redis_version:\d'
+      - '(?m)^redis_mode:(?:standalone|sentinel|cluster)\b'
+      - '"redis_version"\s*:\s*"\d'
+      - '"redis_mode"\s*:\s*"(?:standalone|sentinel|cluster)"'
+
+  # CVE-2022-0543：Redis 的 Lua 沙箱可被绕过，EVAL 即可落地系统命令。
+  - id: RC-REDIS-LUA-RCE
+    severity: critical
+    category: injection
+    description: '报文中出现 Redis 的 EVAL 与 EVALSHA 脚本执行并调用 redis.call，或 MODULE LOAD 加载动态库，符合 Redis Lua 沙箱逃逸（CVE-2022-0543）与模块加载的执行特征，可落地任意系统命令'
+    tags: ["cve:CVE-2022-0543", "cwe:CWE-78", "product:redis", "method:payload"]
+    targets: ["request.headers", "request.body"]
+    patterns:
+      - '(?is)\bEVAL(?:SHA)?\b[^\r\n]{0,200}redis\.call\('
+      - '(?im)^\$\d+\r\nEVAL(?:SHA)?\r\n'
+      - '(?is)\bSCRIPT\s+LOAD\b[^\r\n]{0,200}(?:redis\.call|pcall|dofile|loadlib)\s*\('
+      - '(?is)\bMODULE\s+LOAD\b[^\r\n]{0,120}\.so\b'
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
+
+  # ============ MongoDB ============
+
+  # 握手响应里的 ismaster 标志暴露了「无需凭据就能对话」的实例。
+  - id: RC-MONGODB-UNAUTH-EXPOSED
+    severity: critical
+    category: exposure
+    description: '报文中出现 MongoDB 握手响应的 ismaster 或 isWritablePrimary 标志与线协议版本字段，说明 MongoDB 端口对外可达且未开启鉴权，攻击可直接读取整个数据库'
+    tags: ["cwe:CWE-306", "product:mongodb", "method:exposure"]
+    targets: ["request.headers", "response.body"]
+    patterns:
+      - '"(?:ismaster|isWritablePrimary)"\s*:\s*true'
+      - '(?s)(?=.*?"maxWireVersion"\s*:\s*\d+)"minWireVersion"\s*:\s*\d+'
+
+  # ============ Memcached ============
+
+  # 没有 SASL 的 memcached 端口，任何人都能 dump 缓存做会话伪造。
+  - id: RC-MEMCACHED-EXPOSED
+    severity: medium
+    category: exposure
+    description: '报文中出现 Memcached 文本协议的 STAT 统计行与版本号，或 stats 接口的 libevent 字段，说明缓存端口对外可达且未开启 SASL 鉴权，攻击者可读取缓存内容并据此做缓存投毒与会话伪造'
+    tags: ["cwe:CWE-306", "product:memcached", "method:exposure"]
+    targets: ["request.headers", "response.body"]
+    patterns:
+      - '(?m)^STAT\s+[a-z_]+\s+\d+'
+      - '(?m)^VERSION\s+\d+\.\d+'
+      - '"libevent"\s*:\s*"[^"]*"'
+
+  # ============ RabbitMQ ============
+
+  # 管理台的 definitions 导出里含用户、vhost 与绑定关系，等于交出队列。
+  - id: RC-RABBITMQ-MANAGEMENT-EXPOSED
+    severity: high
+    category: exposure
+    description: '响应中出现 RabbitMQ 管理台的定义导出结构与管理页面标题，说明消息队列管理接口对外可达且未启用鉴权，攻击者可读取队列用户与绑定关系并投递或消费业务消息'
+    tags: ["cwe:CWE-306", "product:rabbitmq", "method:exposure"]
+    targets: ["response.body"]
+    patterns:
+      - '(?i)<title>RabbitMQ\s+Management</title>'
+      - '"rabbitmq_version"\s*:\s*"[^"]*"'
+      - '(?s)(?=.*?"exchanges"\s*:\s*\[)(?=.*?"queues"\s*:\s*\[)(?=.*?"vhosts"\s*:\s*\[)"vhosts"\s*:\s*\['

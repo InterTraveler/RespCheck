@@ -41,16 +41,6 @@ rules:
       - '(?i)Apache Server Status for'
       - '(?i)/server-status\b'
 
-  # Server 头泄露精确版本号，便于判断其它组件是否存在已知漏洞。
-  - id: RC-APACHE-HTTPD-SERVER-VERSION
-    severity: info
-    category: fingerprint
-    description: '响应头 Server 泄露 Apache HTTP Server 精确版本号'
-    tags: ["cwe:CWE-200", "product:apache-httpd", "method:fingerprint"]
-    targets: ["response.headers"]
-    patterns:
-      - '(?im)^Server:[ \t]*Apache/[0-9.]+'
-
   # ============ Apache Tomcat ============
 
   # Ghostcat：AJP 协议未默认校验，攻击者可直接读取 WEB-INF 下的文件。
@@ -95,13 +85,3 @@ rules:
     targets: ["request.headers", "request.body"]
     patterns:
       - '(?i)jsessionid=[^&\s]*(?:[/\\]|\.(?:session|ser)\b)'
-
-  # Apache-Coyote 是 Tomcat 的连接器实现，据此确认后端是 Tomcat 而非 nginx。
-  - id: RC-TOMCAT-SERVER-FINGERPRINT
-    severity: info
-    category: fingerprint
-    description: '响应头 Server 暴露 Apache-Coyote 连接器，确认后端为 Apache Tomcat'
-    tags: ["cwe:CWE-200", "product:tomcat", "method:fingerprint"]
-    targets: ["response.headers"]
-    patterns:
-      - '(?im)^Server:[ \t]*Apache-Coyote/[0-9.]+'

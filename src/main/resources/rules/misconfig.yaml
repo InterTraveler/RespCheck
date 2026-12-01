@@ -1,0 +1,41 @@
+# RespCheck 内置规则 —— 安全配置缺陷
+#
+# 字段说明：
+#   id          必填，唯一，同时作为显示名
+#   severity    可选，critical / high / medium / low / info，缺省按 medium 处理
+#   category    可选，injection / deserialization / exposure / misconfig / authentication ...
+#   patterns    必填，命中正则，任一命中即命中
+#   description 可选，原样透传到输出
+#   excludes    可选，段级排除：该段内任意位置命中则该规则在此段不报
+#   targets     可选，限定扫描段，默认全部
+#   tags        可选，key:value 形式，原样透传到输出
+#
+# 这一组不绑定具体产品，只看服务端自身的配置缺陷：
+#   1. 跨域来源放开成通配/null 且允许携带凭据
+#   2. 会话类 Cookie 未设置 HttpOnly
+#
+# 都是「配置写错了」而不是「有人打了你」，因此 severity 以 high/medium 为主。
+#
+version: 1
+
+rules:
+  # 会话类 Cookie 缺 HttpOnly：脚本可直接读到，XSS 一旦得手即可冒充用户。
+  - id: RC-GENERIC-SESSION-COOKIE-NO-HTTPONLY
+    severity: medium
+    category: misconfig
+    description: '会话类 Cookie 未设置 HttpOnly，页面脚本可直接读取该 Cookie，XSS 一旦得手即可冒充已登录用户'
+    tags: ["cwe:CWE-1004", "method:exposure", "product:generic"]
+    targets: ["response.headers"]
+    patterns:
+      - '(?im)^Set-Cookie:(?![^\r\n]*[Hh]ttp[Oo]nly)[^\r\n]{0,400}(?:session|jsessionid|sid|token|auth)[^\r\n]{0,200}$'
+
+  # 跨域来源通配/null + 允许携带凭据：任意站点都能带着用户身份读接口数据。
+  - id: RC-GENERIC-CORS-MISCONFIG
+    severity: high
+    category: misconfig
+    description: '响应同时把跨域来源放开成通配或 null 并允许携带凭据，任意第三方站点都能带着用户身份读取接口返回的数据'
+    tags: ["cwe:CWE-942", "method:exposure", "product:generic"]
+    targets: ["response.headers"]
+    patterns:
+      - '(?is)Access-Control-Allow-Origin:[ \t]*(?:\*|null)[^\r\n]{0,200}(?=[\s\S]{0,2000}?Access-Control-Allow-Credentials:[ \t]*true)'
+      - '(?is)Access-Control-Allow-Credentials:[ \t]*true(?=[\s\S]{0,2000}?Access-Control-Allow-Origin:[ \t]*(?:\*|null))'

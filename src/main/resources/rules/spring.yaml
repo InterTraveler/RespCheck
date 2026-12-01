@@ -44,6 +44,7 @@ rules:
       - '(?i)/actuator/heapdump'
 
   # 除 env / heapdump 之外的其它管理端点，统一按高危暴露处理。
+  # metrics / prometheus 不在列表里：监控系统每分钟都会拉一次，属于常规探测。
   - id: RC-SPRING-ACTUATOR-ENDPOINT
     severity: high
     category: exposure
@@ -51,7 +52,7 @@ rules:
     tags: ["cwe:CWE-200", "product:spring-boot", "method:exposure"]
     targets: ["request.headers", "response.headers", "response.body"]
     patterns:
-      - '(?i)/actuator/(?:configprops|beans|mappings|threaddump|loggers|metrics|prometheus|startup|conditions|scheduledtasks|httptrace|shutdown|caches|auditevents|flyway|liquibase|sessions)\b'
+      - '(?i)/actuator/(?:configprops|beans|mappings|threaddump|loggers|startup|conditions|scheduledtasks|httptrace|shutdown|caches|auditevents|flyway|liquibase|sessions)\b'
 
   # 配置回显里出现具体凭据条目，危害远高于「端点存在」本身。
   - id: RC-SPRING-ACTUATOR-SECRET
@@ -91,15 +92,15 @@ rules:
     excludes:
       - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
 
-  # Spring Cloud Gateway：通过新建路由把 SpEL 写进路由参数。
+  # Spring Cloud Gateway：新建路由把 SpEL 写进路由参数。
+  # 只认 SpEL 模板与参数绑定内部字段，不认端点本身 —— 运维调这个接口是常规操作。
   - id: RC-SPRING-CLOUD-GATEWAY-ROUTE
     severity: critical
     category: injection
-    description: '报文出现 Gateway 路由管理端点或路由参数中的 SpEL 模板，符合 CVE-2022-22947 的路由注入特征'
+    description: '报文出现 Gateway 路由参数中的 SpEL 模板或 Spring 参数绑定内部字段，符合 CVE-2022-22947 的路由注入特征'
     tags: ["cve:CVE-2022-22947", "cwe:CWE-917", "product:spring-cloud-gateway", "method:payload"]
     targets: ["request.headers", "request.body", "response.body"]
     patterns:
-      - '(?im)^(?:POST|PUT)\s+\S*/actuator/gateway/routes'
       - '(?i)#\{T\('
       - '(?i)"_genkey_\d+"'
     excludes:

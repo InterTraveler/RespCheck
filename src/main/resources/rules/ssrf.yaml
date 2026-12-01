@@ -1,0 +1,53 @@
+# RespCheck 内置规则 —— SSRF（服务端请求伪造）
+#
+# 字段说明：
+#   id          必填，唯一，同时作为显示名
+#   severity    可选，critical / high / medium / low / info，缺省按 medium 处理
+#   category    可选，injection / deserialization / exposure / misconfig / authentication ...
+#   patterns    必填，命中正则，任一命中即命中
+#   description 可选，原样透传到输出
+#   excludes    可选，段级排除：该段内任意位置命中则该规则在此段不报
+#   targets     可选，限定扫描段，默认全部
+#   tags        可选，key:value 形式，原样透传到输出
+#
+# 这一组不绑定具体产品，只看报文里「无论什么产品都算高危」的 SSRF 特征：
+#   1. 云厂商实例元数据地址 —— SSRF 的最高价值目标
+#   2. gopher/dict/file 协议走私 —— 可与内网端口建立任意连接
+#
+# 判定原则：宁可漏报也不要误报。
+# 「正常业务也会出现的字符串」不能单独作为 pattern，
+# 必须是利用形态本身（协议前缀、元数据地址）才报。
+#
+version: 1
+
+rules:
+  # 云元数据地址是 SSRF 的最高价值目标，拿到就能换出实例角色的临时凭据。
+  - id: RC-GENERIC-SSRF-CLOUD-METADATA
+    severity: critical
+    category: exposure
+    description: '报文出现云厂商的实例元数据地址，说明报文里存在 SSRF 目标或内网探测，攻击者借此可换取实例角色临时凭据'
+    tags: ["cwe:CWE-918", "method:payload", "product:generic"]
+    targets: ["request.headers", "request.body", "response.body"]
+    patterns:
+      - '(?i)169\.254\.169\.254'
+      - '(?i)100\.100\.100\.200'
+      - '(?i)metadata\.google\.internal'
+      - '(?i)metadata\.azure\.com'
+      - '(?i)fd00:ec2::254'
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
+
+  # gopher/dict/file 是 SSRF 协议走私三件套，gopher 能直接构造任意 TCP 报文。
+  - id: RC-GENERIC-SSRF-INTERNAL-PROTOCOL
+    severity: high
+    category: exposure
+    description: '报文出现 gopher、dict、file 协议的内网目标，属于典型的 SSRF 协议走私手法，配合 gopher 可直接与内网端口建立任意 TCP 连接'
+    tags: ["cwe:CWE-918", "method:payload", "product:generic"]
+    targets: ["request.headers", "request.body"]
+    patterns:
+      - '(?i)\bgopher://'
+      - '(?i)\bdict://'
+      - '(?i)\bfile:///(?:etc|proc|root|home|var)/'
+      - '(?i)\bfile://[a-z]:\\'
+    excludes:
+      - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'

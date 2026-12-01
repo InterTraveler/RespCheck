@@ -5,6 +5,8 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * {@code rules/web-framework.yaml} 的规则测试：Web 框架相关规则（Django / Rails / Flask）。
@@ -79,14 +81,14 @@ class WebFrameworkRuleTest {
     // ============ Flask ============
 
     @Test
-    void matchesFlaskSsti() {
+    void plainArithmeticTemplateIsReportedByGenericRule() {
         String request = "GET /?name={{233*233}} HTTP/1.1\r\nHost: your-ip:8000\r\n\r\n";
 
         ScanResult result = RespCheck.scan(request, null);
 
-        List<Finding> findings = TestSupport.findingsOf(result, "RC-FLASK-SSTI");
-        assertEquals(1, findings.size());
-        assertEquals("request.headers", findings.get(0).getTargets().get(0));
+        assertTrue(TestSupport.findingsOf(result, "RC-FLASK-SSTI").isEmpty(),
+                "纯算术模板已归入通用模板注入规则，Flask 规则只认 __subclasses__ 特征");
+        assertFalse(TestSupport.findingsOf(result, "RC-GENERIC-TEMPLATE-INJECTION").isEmpty());
     }
 
     @Test

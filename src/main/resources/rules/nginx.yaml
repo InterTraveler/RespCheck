@@ -1,0 +1,58 @@
+# RespCheck 内置规则 —— Nginx
+#
+# 覆盖：alias 指令路径穿越 / stub_status 状态页 / 配置文件泄露
+#
+# 字段说明：
+#   id          必填，唯一，同时作为显示名
+#   severity    可选，critical / high / medium / low / info，缺省按 medium 处理
+#   category    可选，injection / deserialization / fingerprint / version / exposure ...
+#   patterns    必填，命中正则，任一命中即命中
+#   description 可选，原样透传到输出
+#   excludes    可选，段级排除：该段内任意位置命中则该规则在此段不报
+#   targets     可选，限定扫描段，默认全部
+#   tags        可选，key:value 形式，原样透传到输出
+#
+# 判定分三类：
+#   1. 路径穿越 —— alias 指令下目录名与 .. 连写的粘连形态
+#   2. 状态页 —— stub_status 的专有统计字段
+#   3. 配置泄露 —— 响应体里出现 nginx 配置块与指令
+#
+# 路径穿越只认「目录名后直接跟 .. 再跟 /」的粘连写法，
+# 普通的 /a/b/../c 规范化路径中间有分隔符，不在本规则的判定范围内。
+#
+version: 1
+
+rules:
+  # alias 少了结尾斜杠时，目录名后直接接 .. 就能跳出目录读到宿主文件。
+  - id: RC-NGINX-ALIAS-TRAVERSAL
+    severity: high
+    category: exposure
+    description: '请求路径中出现目录名与 .. 连写的粘连形态，Nginx 的 alias 指令在该形态下会越出站点根目录读取任意文件（CVE-2020-11724），可直接读到站点配置与源码'
+    tags: ["cve:CVE-2020-11724", "cwe:CWE-22", "product:nginx", "method:payload"]
+    targets: ["request.headers"]
+    patterns:
+      - '(?i)/[A-Za-z0-9._-]{1,64}\.\./'
+      - '(?i)/[A-Za-z0-9._-]{1,64}%2e%2e(?:%2f|/)'
+
+  # stub_status 一旦被反代暴露，连接数与客户端地址都成了公开信息。
+  - id: RC-NGINX-STATUS-EXPOSED
+    severity: medium
+    category: exposure
+    description: '响应体中出现 nginx stub_status 的专有统计字段，说明状态页被反向代理暴露出去，可读到正在处理的请求数、活跃连接与客户端地址等内部运行状态'
+    tags: ["cwe:CWE-200", "product:nginx", "method:exposure"]
+    targets: ["response.body"]
+    patterns:
+      - '(?i)Active connections:\s*\d+'
+      - '(?i)server accepts handled requests'
+      - '(?i)\bReading:\s*\d+\s+Writing:\s*\d+\s+Waiting:\s*\d+'
+
+  # nginx.conf 被当静态文件返回时，上游地址与内网端口会一并泄露。
+  - id: RC-NGINX-CONFIG-EXPOSURE
+    severity: high
+    category: exposure
+    description: '响应体中出现 nginx 的 server 配置块与 listen、root 等指令，说明 nginx.conf 被当作静态文件返回，配置里的上游地址、内网端口与证书路径会一并泄露'
+    tags: ["cwe:CWE-200", "product:nginx", "method:exposure"]
+    targets: ["response.body"]
+    patterns:
+      - '(?s)\bserver\s*\{[^}]{0,400}?\blisten\s+\d{2,5}\b'
+      - '(?s)\bserver\s*\{.{0,600}?\broot\s+/\S{1,80};'

@@ -40,7 +40,6 @@ rules:
     targets: ["request.headers", "request.body"]
     patterns:
       - '(?i)read_blob\('
-      - '(?i)/api/ds/query\?ds_type=__expr__'
     excludes:
       - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
 
@@ -49,14 +48,24 @@ rules:
   - id: RC-CONFLUENCE-OGNL
     severity: critical
     category: injection
-    description: '请求访问 Confluence 的页面变量处理接口，或参数中出现 Atlassian 编码后的 OGNL 表达式，命中即意味着可未授权执行任意代码（CVE-2021-26084）'
+    description: '参数中出现 Atlassian 编码后的 OGNL 表达式，命中即意味着可未授权执行任意代码（CVE-2021-26084）'
     tags: ["cve:CVE-2021-26084", "cwe:CWE-917", "product:confluence", "method:payload"]
-    targets: ["request.headers"]
+    targets: ["request.headers", "request.body"]
     patterns:
-      - '(?i)/pages/(?:doenterpagevariables|createpage-entervariables)\.action'
-      - '(?i)%5cu0027%2b%7b'
+      - '(?i)%5cu0027(?:%2b|\+)%7b'
+      - '(?i)\\u0027\+\{'
     excludes:
       - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
+
+  # CVE-2022-26134：makeRequest 插件代服务端发请求，可探测内网。
+  - id: RC-CONFLUENCE-SSRF
+    severity: high
+    category: exposure
+    description: '请求访问 Confluence 的 makeRequest 插件接口并带上目标 url，该接口会代替服务端发起 HTTP 请求，是 CVE-2022-26134 未授权 SSRF 的入口'
+    tags: ["cve:CVE-2022-26134", "cwe:CWE-918", "product:confluence", "method:payload"]
+    targets: ["request.headers"]
+    patterns:
+      - '(?im)^(?:GET|POST)\s+\S*/plugins/servlet/gadgets/makeRequest\?[^&\s]*url='
 
   # ============ Kibana ============
 
@@ -67,20 +76,22 @@ rules:
     tags: ["cve:CVE-2018-17246", "cwe:CWE-98", "product:kibana", "method:payload"]
     targets: ["request.headers"]
     patterns:
-      - '(?i)/api/console/api_server'
-      - '(?i)apis=\.\./\.\./'
+      - '(?i)/api/console/api_server\?[^&\s]*apis=\.\.'
+      - '(?i)\bapis=\.\./\.\./'
 
   # ============ Mongo Express ============
 
   - id: RC-MONGOEXPRESS-NOEXEC
     severity: critical
     category: injection
-    description: '请求中出现绕过 NoSQL 过滤的构造子表达式，Mongo Express 会把它交给 Node 求值，可执行任意系统命令（CVE-2019-10758）'
+    description: '请求体中出现绕过 NoSQL 过滤的构造子表达式或 $where 运算符，Mongo Express 会把它交给 Node 求值，可执行任意系统命令（CVE-2019-10758）'
     tags: ["cve:CVE-2019-10758", "cwe:CWE-94", "product:mongo-express", "method:payload"]
     targets: ["request.body"]
     patterns:
-      - '(?i)this\.constructor\.constructor\('
-      - '(?i)/checkValid'
+      - '(?i)constructor\[(?:prototype|constructor)\]'
+      - '(?i)constructor\.constructor\s*\('
+      - '(?i)"\$where"\s*:'
+      - '(?i)\$where\s*:\s*function'
 
   # ============ Adminer ============
 
@@ -102,20 +113,19 @@ rules:
     tags: ["cwe:CWE-22", "product:gitea", "method:payload"]
     targets: ["request.headers", "request.body"]
     patterns:
-      - '(?i)/info/lfs/objects'
-      - '(?i)"Oid"\s*:\s*"[^"]*\.\./'
+      - '(?i)"oid"\s*:\s*"[^"]*\.\./'
+      - '(?i)/info/lfs/objects/[0-9a-f]{2}/[0-9a-f]{2}/[^&\s]*\.\.'
 
   # ============ Webmin ============
 
   - id: RC-WEBMIN-COMMAND-INJECTION
     severity: critical
     category: injection
-    description: '请求访问 Webmin 的改密接口且参数中带管道符，Webmin 会把该参数拼进 shell 命令，造成命令注入（CVE-2019-15107）'
+    description: '请求体中改密参数带上管道符、反引号或命令替换符，Webmin 会把该参数拼进 shell 命令，造成命令注入（CVE-2019-15107）'
     tags: ["cve:CVE-2019-15107", "cwe:CWE-78", "product:webmin", "method:payload"]
-    targets: ["request.headers", "request.body"]
+    targets: ["request.body"]
     patterns:
-      - '(?i)/password_change\.cgi'
-      - '(?i)old=[^&\s]{0,64}\|'
+      - '(?im)(?:^|[?&])old=[^&\s]{0,64}(?:\||%7c|`|\$\()'
     excludes:
       - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
 
@@ -124,11 +134,12 @@ rules:
   - id: RC-JUPYTER-KERNEL-RCE
     severity: critical
     category: injection
-    description: '请求创建 Jupyter 内核时带自定义 name 参数，Notebook 会把该名字当命令执行，未开启鉴权的实例可直接 RCE'
+    description: '创建 Jupyter 内核时指定的名字里带命令替换符或管道符，Notebook 会把该名字当命令执行，未开启鉴权的实例可直接 RCE'
     tags: ["cwe:CWE-78", "product:jupyter", "method:payload"]
-    targets: ["request.headers"]
+    targets: ["request.headers", "request.body"]
     patterns:
-      - '(?i)/api/kernels\?[^&\s]*name='
+      - '(?im)^(?:POST|PUT)\s+\S*/api/kernels\?[^&\s]*name=[^&\s]*(?:\$\(|%60|%24%28|\|)'
+      - '(?i)"name"\s*:\s*"[^"]{0,120}(?:\$\(|`|\||%60)'
     excludes:
       - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
 
@@ -137,12 +148,12 @@ rules:
   - id: RC-CRAFTCMS-OBJECT-INJECTION
     severity: critical
     category: injection
-    description: '请求访问 CraftCMS 的条件渲染接口且内容中带有 PHP 代码，攻击者可借此注入对象并触发代码执行（CVE-2023-41892）'
+    description: '请求体中出现 PHP 编译器终止标记或 CraftCMS 条件对象名，攻击者可借此注入对象并触发代码执行（CVE-2023-41892）'
     tags: ["cve:CVE-2023-41892", "cwe:CWE-502", "product:craftcms", "method:payload"]
     targets: ["request.headers", "request.body"]
     patterns:
-      - '(?i)/index\.php\?action=conditions/render'
       - '(?i)__halt_compiler\(\)'
+      - '(?i)"name"\s*:\s*"configObject"'
     excludes:
       - '(?i)\b(?:waf|honeypot)[-_ ]?blocked\b'
 

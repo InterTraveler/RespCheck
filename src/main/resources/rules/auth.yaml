@@ -1,0 +1,28 @@
+# RespCheck 内置规则 —— 令牌与认证缺陷
+#
+# 字段说明：
+#   id          必填，唯一，同时作为显示名
+#   severity    可选，critical / high / medium / low / info，缺省按 medium 处理
+#   category    可选，injection / deserialization / exposure / misconfig / authentication ...
+#   patterns    必填，命中正则，任一命中即命中
+#   description 可选，原样透传到输出
+#   excludes    可选，段级排除：该段内任意位置命中则该规则在此段不报
+#   targets     可选，限定扫描段，默认全部
+#   tags        可选，key:value 形式，原样透传到输出
+#
+# 这一组不绑定具体产品，只看令牌本身的认证语义缺陷。
+# 「报文里出现了一个 JWT」不算漏洞（正常鉴权流量每次都有），
+# 但「JWT 的 alg 是 none」是可直接伪造身份的高危缺陷。
+#
+version: 1
+
+rules:
+  # alg=none 的 JWT 不带签名，服务端若接受即可伪造任意身份。
+  - id: RC-GENERIC-JWT-ALG-NONE
+    severity: critical
+    category: authentication
+    description: '报文出现 alg 为 none 的 JWT，这种令牌不带任何签名，服务端若接受即可被伪造出任意身份'
+    tags: ["cwe:CWE-347", "cwe:CWE-287", "method:payload", "product:generic"]
+    patterns:
+      - '(?i)"alg"\s*:\s*"none"'
+      - '(?i)eyJhbGciOiJub25l'

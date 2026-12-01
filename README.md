@@ -116,6 +116,8 @@ for (每条报文) {
 
 库不抛异常：规则读不到、规则写错、正则编译失败，都记进 `errors`，其余规则照常扫描。
 
+同层的两个规则文件（都是内置的，或都是外部的）出现同一个规则 id 时，后一个文件的字段会覆盖前一个的。这属于规则编写错误，加载期会记一条 `rule_validate` 错误指出是哪两个文件撞了 —— 规则文件一多，拆分时残留的旧副本很容易触发这种情况。外部规则覆盖内置规则是既定能力，不报。
+
 ## 规则格式
 
 规则写在 YAML 里，一个文件放一组规则，按产品分组。下面是内置 `rules/log4j.yaml` 的内容：
@@ -179,30 +181,45 @@ rules:
 
 内置规则在 `src/main/resources/rules/` 下，加载器扫描该目录下所有 `*.yaml` / `*.yml`，按文件名升序合并。
 
+规则文件按两个维度分开：产品维度（针对某个产品的一组规则）与漏洞类型维度（与产品无关的通用高危类型）。同一条规则只属于其中一个维度，一个文件只放一个维度，避免两类规则互相拖累。
+
 | 文件 | 规则数 | 覆盖内容 |
 |---|---|---|
 | `rules/log4j.yaml` | 1 | `RC-JVM-LOG4J-JNDI` Log4Shell JNDI 查找表达式 |
 | `rules/shiro.yaml` | 3 | `RC-JVM-SHIRO-REMEMBERME` 指纹、`RC-JVM-SHIRO-DEFAULT-KEY` 默认密钥、`RC-JVM-SHIRO-REMEMBERME-SERIALIZED` 密文 |
-| `rules/apache.yaml` | 8 | Apache HTTP Server 版本指纹与 `mod_status`；Tomcat Ghostcat、PUT 写入、会话持久化 |
+| `rules/apache.yaml` | 6 | Apache HTTP Server 2.4.49/2.4.50 危险版本与 `mod_status`；Tomcat Ghostcat、PUT 写入、会话持久化 |
 | `rules/spring.yaml` | 8 | Spring Boot Actuator 端点暴露；Spring4Shell、Cloud Function、Gateway、Config Server 载荷 |
-| `rules/middleware.yaml` | 10 | Nacos 认证绕过与默认密钥；Druid 控制台与 RCE；Jenkins 脚本控制台与 CLI；Elasticsearch、Arthas 暴露 |
-| `rules/exposure.yaml` | 16 | 云厂商密钥、令牌、私钥、带口令连接串；JWT、Java 序列化流；SQL/Java/脚本报错；Swagger、`.git` 目录、`.env` 文件 |
+| `rules/middleware.yaml` | 13 | Nacos 认证绕过与默认密钥；Druid 控制台与 RCE；Jenkins 脚本控制台与 CLI；Elasticsearch 暴露与 Groovy RCE；H2 控制台暴露与 RCE；Arthas 暴露 |
+| `rules/infrastructure.yaml` | 13 | Docker API 与容器逃逸、Kubernetes API 与 kubeconfig、etcd、Consul、Jolokia、Prometheus、Redis、MongoDB、Memcached、RabbitMQ 未授权暴露 |
+| `rules/nginx.yaml` | 3 | Nginx `alias` 路径穿越、`stub_status` 状态页、配置文件泄露 |
+| `rules/exposure.yaml` | 23 | 云厂商密钥、令牌、私钥、带口令连接串；Java 序列化流；SQL/Java/脚本报错；Swagger、`.git` 目录、`.env` 文件 |
 | `rules/fastjson.yaml` | 4 | Fastjson autoType JNDI、Class 包装绕过白名单、`jar:` 协议、`dataSourceName` 外连 |
 | `rules/struts2.yaml` | 6 | Struts2 S2-045/046/052/057/061/001 的 OGNL 与 XStream 注入 |
 | `rules/weblogic.yaml` | 4 | WebLogic XMLDecoder 反序列化、控制台未授权访问与 `handle` 命令执行、Web 服务测试页上传 |
-| `rules/app-server.yaml` | 10 | JBoss invoker 反序列化；Jetty 路径穿越；JSF ViewState；Solr DataImport/Velocity；GeoServer Jiffle/WFS；OFBiz XML-RPC/Groovy |
-| `rules/php.yaml` | 5 | PHP-CGI 查询串注入与源码泄露、`-s` 泄露、PHP 8.1 后门、PHPUnit eval-stdin、XXE |
+| `rules/app-server.yaml` | 11 | JBoss invoker 反序列化；Jetty 路径穿越；JSF ViewState；Solr DataImport/Velocity/SSRF；GeoServer Jiffle/WFS；OFBiz XML-RPC/Groovy |
+| `rules/php.yaml` | 4 | PHP-CGI 查询串注入与源码泄露、`-s` 泄露、PHP 8.1 后门、PHPUnit eval-stdin |
 | `rules/thinkphp.yaml` | 3 | ThinkPHP invokefunction 命令执行、多语言文件包含、SQL 注入 |
 | `rules/web-framework.yaml` | 6 | Django 三处 SQL 注入；Rails 静态资源穿越与 robots 穿越；Flask/Jinja2 SSTI |
-| `rules/app-platform.yaml` | 12 | Grafana 插件穿越与 `read_blob`；Confluence OGNL；Kibana 脚本包含；Mongo Express；Adminer；Gitea LFS 穿越；Webmin 命令注入；Jupyter 内核 RCE；CraftCMS 对象注入；Drupal RCE；Joomla 配置泄露 |
+| `rules/app-platform.yaml` | 13 | Grafana 插件穿越与 `read_blob`；Confluence OGNL 与 SSRF；Kibana 脚本包含；Mongo Express；Adminer；Gitea LFS 穿越；Webmin 命令注入；Jupyter 内核 RCE；CraftCMS 对象注入；Drupal RCE；Joomla 配置泄露 |
+| `rules/ssrf.yaml` | 2 | 云元数据地址探测、gopher/dict/file 协议走私 |
+| `rules/injection.yaml` | 4 | 命令注入、模板注入、表达式注入、PHP filter 链 |
+| `rules/deserialization.yaml` | 1 | Java 序列化流魔数与常见 gadget 类名 |
+| `rules/xxe.yaml` | 2 | XXE 外部实体声明与 `/etc/passwd` 回显证据 |
+| `rules/auth.yaml` | 1 | JWT `alg=none` 无签名令牌 |
+| `rules/misconfig.yaml` | 2 | 会话 Cookie 缺 HttpOnly、跨域通配 + 携带凭据 |
+| `rules/disclosure.yaml` | 4 | 备份源码文件、phpinfo 页、调试页、GraphQL 自省 |
 
 上表中的规则数只是当前快照。内置规则库会随支持的产品和漏洞持续扩充，规则数量随时可能增减，请以实际加载到的规则为准，测试用例也不校验规则总数。
 
 测试夹具 `RC-TEST-*` 放在 `src/test/resources/rules/test.yaml`，只在测试期生效，不进入发布产物。
 
-规则 ID 形如 `RC-<产品>-<检测点>`。Log4j 和 Shiro 用 `RC-JVM-` 前缀，通用暴露用 `RC-EXPOSURE-`，测试夹具用 `RC-TEST-`。
+规则 ID 形如 `RC-<产品>-<检测点>`。Log4j 和 Shiro 用 `RC-JVM-` 前缀，通用暴露用 `RC-EXPOSURE-`，跨产品的通用漏洞类型用 `RC-GENERIC-`，测试夹具用 `RC-TEST-`。
 
 规则分三类：版本指纹、利用载荷、暴露证据。同一漏洞的不同检测方法用不同 `id` 加同一个 `cve:` tag 关联，由调用方按 tag 聚合。
+
+命中的是**利用形态**，不是「端点存在」。打开 Kibana 的 Dev Tools、调一次 Webmin 的改密接口、访问 Spring Boot Actuator 的监控端点，这些正常运维操作都不该被报出来 —— 规则要求报文里出现真正的利用特征（命令替换符、目录穿越片段、SpEL 模板、gadget 类名）才命中。
+
+规则集面向**渗透测试**：只收三类判定 —— 目标存在可被利用的弱点、报文里出现攻击载荷、未授权访问已经成功。「流量里有没有木马」这类防守方/取证视角的检测不在收录范围内，红队对这类命中也没有可行动性。
 
 Fastjson、Struts2、WebLogic、PHP、ThinkPHP、Django、Rails、Flask、Grafana、Confluence、Kibana、Solr、GeoServer、OFBiz、JBoss、Jetty、JSF 等规则的检测特征，取自 [vulhub](https://github.com/vulhub/vulhub) 各漏洞目录 README 中的复现请求。
 

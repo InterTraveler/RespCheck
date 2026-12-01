@@ -77,6 +77,20 @@ class SpringRuleTest {
     }
 
     @Test
+    void doesNotMatchMonitoredActuatorEndpoints() {
+        String metrics = "GET /actuator/metrics HTTP/1.1\r\nHost: demo.local\r\n\r\n";
+        String prometheus = "GET /actuator/prometheus HTTP/1.1\r\nHost: demo.local\r\n\r\n";
+
+        ScanResult metricsResult = RespCheck.scan(metrics, null);
+        ScanResult prometheusResult = RespCheck.scan(prometheus, null);
+
+        assertTrue(TestSupport.findingsOf(metricsResult, "RC-SPRING-ACTUATOR-ENDPOINT").isEmpty(),
+                "metrics 由监控系统常规拉取，不在本规则范围内");
+        assertTrue(TestSupport.findingsOf(prometheusResult, "RC-SPRING-ACTUATOR-ENDPOINT").isEmpty(),
+                "prometheus 是常见的采集端点，不在本规则范围内");
+    }
+
+    @Test
     void matchesSecretInActuatorOutput() {
         String response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n"
                 + "{\"spring.datasource.password\":\"s3cr3t\",\"spring.datasource.url\":\"jdbc:mysql://db/app\"}";
@@ -161,15 +175,14 @@ class SpringRuleTest {
     /** Spring Cloud Gateway。 */
 
     @Test
-    void matchesGatewayRouteCreationRequest() {
+    void gatewayRouteRuleIgnoresOrdinaryRouteCreation() {
         String request = "POST /actuator/gateway/routes/test HTTP/1.1\r\nContent-Type: application/json\r\n\r\n"
                 + "{\"id\":\"test\",\"uri\":\"http://example.com\"}";
 
         ScanResult result = RespCheck.scan(request, null);
 
-        List<Finding> findings = TestSupport.findingsOf(result, "RC-SPRING-CLOUD-GATEWAY-ROUTE");
-        assertEquals(1, findings.size());
-        assertEquals("request.headers", findings.get(0).getTargets().get(0));
+        assertTrue(TestSupport.findingsOf(result, "RC-SPRING-CLOUD-GATEWAY-ROUTE").isEmpty(),
+                "正常创建路由是常规运维操作，不应命中路由注入规则");
     }
 
     @Test

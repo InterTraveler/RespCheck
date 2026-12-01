@@ -57,8 +57,9 @@ rules:
   - id: RC-WEBLOGIC-UTC-FILE-UPLOAD
     severity: high
     category: exposure
-    description: '请求路径指向 WebLogic Web 服务测试页的配置文件或上传目录，该页面可上传文件并写入可访问的静态目录，等同于落地 Webshell（CVE-2018-2894）'
+    description: '请求指向 WebLogic Web 服务测试页的配置文件上传接口或 keystore 目录，该页面可上传文件并写入可访问的静态目录，等同于落地 Webshell（CVE-2018-2894）'
     tags: ["cve:CVE-2018-2894", "cwe:CWE-434", "product:weblogic", "method:exposure"]
     targets: ["request.headers"]
     patterns:
-      - '(?i)/ws_utc/(?:config\.do|css/config/keystore/)'
+      - '(?i)/ws_utc/config\.do\?[^&\s]*(?:req|fileName)='
+      - '(?i)/ws_utc/css/config/keystore/'

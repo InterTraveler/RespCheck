@@ -18,7 +18,6 @@ class PhpRuleTest {
             "RC-PHP-CGI-SOURCE-LEAK",
             "RC-PHP-8-1-BACKDOOR",
             "RC-PHPUNIT-EVAL-STDIN",
-            "RC-PHP-XXE",
     };
 
     @Test
@@ -61,18 +60,6 @@ class PhpRuleTest {
         ScanResult result = RespCheck.scan(request, null);
 
         assertEquals(1, TestSupport.findingsOf(result, "RC-PHPUNIT-EVAL-STDIN").size());
-    }
-
-    @Test
-    void matchesPhpXxe() {
-        String request = "POST /upload HTTP/1.1\r\nContent-Type: application/xml\r\n\r\n"
-                + "<?xml version=\"1.0\"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]>";
-
-        ScanResult result = RespCheck.scan(request, null);
-
-        List<Finding> findings = TestSupport.findingsOf(result, "RC-PHP-XXE");
-        assertEquals(1, findings.size());
-        assertEquals("request.body", findings.get(0).getTargets().get(0));
     }
 
     /** 误报回归。 */

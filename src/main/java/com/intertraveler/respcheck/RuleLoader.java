@@ -77,13 +77,18 @@ final class RuleLoader {
 
     /** 规则登记簿：按 id 保存规则节点及其来源。 */
     private static final class Registry {
-        final Map<String, ObjectNode> nodes = new LinkedHashMap<String, ObjectNode>();
-        final Map<String, String> sources = new LinkedHashMap<String, String>();
+        final Map<String, ObjectNode> nodes = new LinkedHashMap<>();
+        final Map<String, String> sources = new LinkedHashMap<>();
 
         void put(String id, ObjectNode node, String source) {
             ObjectNode base = nodes.get(id);
             nodes.put(id, base == null ? node : merge(base, node));
             sources.put(id, source);
+        }
+
+        /** 该来源是不是内置规则文件（外部规则覆盖内置是既定行为，不算重复）。 */
+        boolean isBuiltin(String source) {
+            return source != null && source.startsWith("rules/");
         }
     }
 
@@ -190,7 +195,7 @@ final class RuleLoader {
             return;
         }
 
-        List<Path> files = new ArrayList<Path>();
+        List<Path> files = new ArrayList<>();
         if (Files.isDirectory(path)) {
             File[] list = path.toFile().listFiles();
             if (list != null) {
@@ -259,7 +264,19 @@ final class RuleLoader {
                 errors.add(new ScanResult.ScanError("rule_validate", source, null, "rule entry missing 'id'"));
                 continue;
             }
-            registry.put(idNode.asText().trim(), object, source);
+            String id = idNode.asText().trim();
+            // 同一个文件里重复 id 是既定合并行为，不报。
+            // 但两个同层的文件（都是内置、或都是外部）定义同一个 id 时，
+            // 后者的字段会静默顶掉前者 —— 规则文件一多，这类残留极易发生，必须报出来。
+            // 外部规则覆盖内置规则是既定能力，两层不同，不算重复。
+            String previous = registry.sources.get(id);
+            if (previous != null && !previous.equals(source)
+                    && registry.isBuiltin(previous) == registry.isBuiltin(source)) {
+                errors.add(new ScanResult.ScanError("rule_validate", source, id,
+                        "duplicate rule id in rule files of the same layer, the later file overrides the earlier one: "
+                                + previous + " -> " + source));
+            }
+            registry.put(id, object, source);
         }
     }
 

@@ -81,21 +81,6 @@ class ApacheRuleTest {
         assertEquals("response.body", findings.get(0).getTargets().get(0));
     }
 
-    /** 版本泄露指纹。 */
-
-    @Test
-    void matchesHttpdVersionFingerprintButNotNginx() {
-        ScanResult apache = RespCheck.scan(null, "HTTP/1.1 200 OK\r\nServer: Apache/2.4.51\r\n\r\n");
-        ScanResult nginx = RespCheck.scan(null, "HTTP/1.1 200 OK\r\nServer: nginx/1.24.0\r\n\r\n");
-
-        List<Finding> findings = TestSupport.findingsOf(apache, "RC-APACHE-HTTPD-SERVER-VERSION");
-        assertEquals(1, findings.size());
-        assertTrue(findings.get(0).getMatch().contains("Apache/2.4.51"),
-                "命中片段应包含完整版本号: " + findings.get(0).getMatch());
-        assertTrue(TestSupport.findingsOf(nginx, "RC-APACHE-HTTPD-SERVER-VERSION").isEmpty(),
-                "nginx 的 Server 头不应命中 Apache 规则");
-    }
-
     /** Ghostcat。 */
 
     @Test
@@ -192,28 +177,6 @@ class ApacheRuleTest {
         ScanResult result = RespCheck.scan(request, null);
 
         assertTrue(TestSupport.findingsOf(result, "RC-TOMCAT-SESSION-PERSISTENCE").isEmpty());
-    }
-
-    /** Tomcat 指纹。 */
-
-    @Test
-    void matchesCoyoteFingerprint() {
-        String response = "HTTP/1.1 200 OK\r\nServer: Apache-Coyote/1.1\r\n\r\n";
-
-        ScanResult result = RespCheck.scan(null, response);
-
-        List<Finding> findings = TestSupport.findingsOf(result, "RC-TOMCAT-SERVER-FINGERPRINT");
-        assertEquals(1, findings.size());
-        assertEquals("response.headers", findings.get(0).getTargets().get(0));
-    }
-
-    @Test
-    void doesNotMatchCoyoteRuleForPlainApache() {
-        String response = "HTTP/1.1 200 OK\r\nServer: Apache/2.4.51\r\n\r\n";
-
-        ScanResult result = RespCheck.scan(null, response);
-
-        assertTrue(TestSupport.findingsOf(result, "RC-TOMCAT-SERVER-FINGERPRINT").isEmpty());
     }
 
     /** 元数据。 */

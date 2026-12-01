@@ -26,8 +26,6 @@ class RespScannerTest {
 
     /** 夹具标记：与 rules/test.yaml 里 RC-TEST-MARKER 的 pattern 一致。 */
     private static final String MARKER = "__RESPCHECK_TEST_MARKER__";
-    /** 不限定 targets 的夹具规则，四个扫描段都能命中。 */
-    private static final String ANY_SECTION = "RC-TEST-MARKER";
 
     /** 输出一致性：同一个扫描器与静态 scan 对同一份输入产出完全相同的结果。 */
     @Test
@@ -87,23 +85,20 @@ class RespScannerTest {
         final int rounds = 200;
         final CountDownLatch start = new CountDownLatch(1);
         final CountDownLatch done = new CountDownLatch(threads);
-        final AtomicReference<Throwable> failure = new AtomicReference<Throwable>();
-        final List<String> observed = Collections.synchronizedList(new ArrayList<String>());
+        final AtomicReference<Throwable> failure = new AtomicReference<>();
+        final List<String> observed = Collections.synchronizedList(new ArrayList<>());
 
         for (int i = 0; i < threads; i++) {
-            Thread worker = new Thread(new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        start.await();
-                        for (int round = 0; round < rounds; round++) {
-                            observed.add(scanner.scan(request, response).toJson());
-                        }
-                    } catch (Throwable t) {
-                        failure.compareAndSet(null, t);
-                    } finally {
-                        done.countDown();
+            Thread worker = new Thread(() -> {
+                try {
+                    start.await();
+                    for (int round = 0; round < rounds; round++) {
+                        observed.add(scanner.scan(request, response).toJson());
                     }
+                } catch (Throwable t) {
+                    failure.compareAndSet(null, t);
+                } finally {
+                    done.countDown();
                 }
             });
             worker.setDaemon(true);

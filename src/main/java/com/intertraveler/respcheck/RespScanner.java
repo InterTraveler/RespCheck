@@ -25,7 +25,7 @@ public final class RespScanner {
 
     RespScanner(Engine engine, List<ScanResult.ScanError> errors) {
         this.engine = engine;
-        this.errors = Collections.unmodifiableList(new ArrayList<ScanResult.ScanError>(errors));
+        this.errors = Collections.unmodifiableList(new ArrayList<>(errors));
     }
 
     /**

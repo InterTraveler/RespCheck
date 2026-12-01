@@ -65,11 +65,31 @@ class WeblogicRuleTest {
 
     @Test
     void matchesWeblogicUtcFileUpload() {
-        String request = "GET /ws_utc/config.do HTTP/1.1\r\nHost: your-ip:7001\r\n\r\n";
+        String request = "GET /ws_utc/css/config/keystore/evil.jsp HTTP/1.1\r\nHost: your-ip:7001\r\n\r\n";
 
         ScanResult result = RespCheck.scan(request, null);
 
         assertEquals(1, TestSupport.findingsOf(result, "RC-WEBLOGIC-UTC-FILE-UPLOAD").size());
+    }
+
+    @Test
+    void matchesWeblogicUtcConfigDoWithUploadParam() {
+        String request = "GET /ws_utc/config.do?req=abc&fileName=shell.jsp HTTP/1.1\r\n"
+                + "Host: your-ip:7001\r\n\r\n";
+
+        ScanResult result = RespCheck.scan(request, null);
+
+        assertEquals(1, TestSupport.findingsOf(result, "RC-WEBLOGIC-UTC-FILE-UPLOAD").size());
+    }
+
+    @Test
+    void weblogicUtcRuleIgnoresOrdinaryConfigPage() {
+        String request = "GET /ws_utc/config.do HTTP/1.1\r\nHost: your-ip:7001\r\n\r\n";
+
+        ScanResult result = RespCheck.scan(request, null);
+
+        assertTrue(TestSupport.findingsOf(result, "RC-WEBLOGIC-UTC-FILE-UPLOAD").isEmpty(),
+                "打开测试页本身不是上传行为，不应命中");
     }
 
     /** 误报回归。 */
