@@ -71,6 +71,19 @@ public final class RespScanner {
 | 报文字符集 | 输入统一是 `String`，解码由调用方负责 |
 | 规则筛选 | 无，需要裁剪就在外部规则文件里处理 |
 
+### 2.2 命令行入口
+
+`cli/RespCheckCli.java` 提供 `main`，面向脚本与 AI agent 调用。库 API 本身不变，CLI 在其之上做两件事：
+
+1. **gzip 解码**：整份报文是 gzip、或只有 body 是 gzip 时自动解压，解压情况写进输出的 `notes`。库不解码 gzip（见 §9）。
+2. **退出码**：`0` 干净、`1` 有命中、`2` 用法或输入错误、`3` 规则集有错（结果不完整）。`3` 优先于 `1`，因为结论不完整比有没有命中更需要先说。
+
+CLI 不回查规则集：库不输出 `severity` / `category`，CLI 也不去查规则定义，严重级只体现在 finding 的排序上（见 §6）。
+
+CLI 里的报文切分（找第一个空行，`\r\n\r\n` 优先于 `\n\n`）与 `MessageParser` 保持一致，保证被解压的正是库会扫的那一段。
+
+其余行为（输入来源、`--rules`）见 README「命令行工具」。
+
 ## 3. 数据模型
 
 不可变 final class + final 字段 + JavaBean getter，Jackson 按 getter 序列化，字段名即 JSON 键。Java 8 没有 record，也不引入 Lombok。
@@ -314,7 +327,10 @@ RespCheck/
     RuleLoader.java     # YAML 读取、合并、校验、编译
     MessageParser.java  # 报文切分
     Engine.java         # 匹配引擎：去重、排序
+    cli/
+      RespCheckCli.java # 命令行入口：main、参数解析、gzip 解码、退出码
   src/main/resources/rules/   # 见 §5.1
+  skills/respcheck/          # MCode skill：教 AI 用本工具做渗透测试方向的报文审计
   src/test/java/com/intertraveler/respcheck/
     RespCheckTest.java         # API 与引擎通用行为
     RespCheckBoundaryTest.java # 边界场景：空输入、无分隔符、截断、排序、外部规则
@@ -322,6 +338,8 @@ RespCheck/
     RuleLoaderTest.java        # 规则加载、合并、校验
     MessageParserTest.java     # 报文切分
     TestSupport.java           # 测试公用工具
+    cli/
+      RespCheckCliTest.java     # CLI：退出码、JSON 结构、gzip 解码
     <产品>RuleTest.java        # rules/ 下每个 YAML 一个测试类
 ```
 
@@ -339,6 +357,7 @@ JUnit 5。
 - `RespCheckBoundaryTest`：边界场景，含只传一侧报文、没有空行分隔、只有 LF 换行、四个扫描段各命中一次、排除抑制、去重、排序、外部规则集与外部文件缺失
 - `RespScannerTest`：扫描器与静态 `scan` 输出逐条一致、同实例重复扫描结果稳定、多线程共用一个实例结果不变、构建期规则错误每次扫描都带得出来、外部规则文件在构建后被修改不生效（热更新约定）
 - `RuleLoaderTest`：YAML 解析、同 id 字段级合并、字段校验（`description` 缺失、`severity` 非法）、正则编译失败隔离、ReDoS 拦截、外部路径缺失与 YAML 格式错误降级
+- `cli/RespCheckCliTest`：CLI 的退出码约定、JSON 结构、gzip body 解码、外部规则按 id 合并覆盖内置
 - `MessageParserTest`：头体切分、无空行、只有头、null 输入、只按第一个空行切分
 - `<产品>RuleTest`：`rules/` 下每个产品 YAML 一个测试类，逐条覆盖该文件的规则，并用 `TestSupport` 里的普通业务流量素材做误报回归。`src/test/resources/rules/test.yaml` 没有单独的测试类，它的 `RC-TEST-*` 夹具由上面的通用测试覆盖
 

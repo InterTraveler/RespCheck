@@ -112,11 +112,43 @@ for (每条报文) {
 
 一条 finding 对应一次命中。同一条规则在多处命中会产出多条 finding，内容完全相同的命中会去重（键 = `id` + `target` + `match`）。
 
-结果按 `severity` 降序、`id` 升序、`target` 升序排列，同样的输入配同样的规则，输出顺序固定。
+结果按 `severity` 降序、`id` 升序、`target` 升序排列，同样的输入配同样的规则，输出顺序固定。`severity` / `category` 只存在于规则定义里，不进 finding。
 
 库不抛异常：规则读不到、规则写错、正则编译失败，都记进 `errors`，其余规则照常扫描。
 
 同层的两个规则文件（都是内置的，或都是外部的）出现同一个规则 id 时，后一个文件的字段会覆盖前一个的。这属于规则编写错误，加载期会记一条 `rule_validate` 错误指出是哪两个文件撞了 —— 规则文件一多，拆分时残留的旧副本很容易触发这种情况。外部规则覆盖内置规则是既定能力，不报。
+
+## 命令行工具
+
+给 AI agent 或脚本用的入口。构建后产出自包含 jar `target/respcheck-cli.jar`：
+
+```bash
+mvn -q package
+java -jar target/respcheck-cli.jar --response resp.txt
+```
+
+| 选项 | 说明 |
+|---|---|
+| `-r, --request <file>` | 请求报文字文件（UTF-8） |
+| `-s, --response <file>` | 响应报文字文件 |
+| `--request-stdin` / `--response-stdin` | 从 stdin 读报文 |
+| `--rules <path>` | 外部规则文件或目录，与内置规则合并 |
+
+退出码：
+
+| 码 | 含义 |
+|---|---|
+| 0 | 扫描完成，无命中，无规则错误 |
+| 1 | 扫描完成，有命中 |
+| 2 | 用法错误或输入读取失败 |
+| 3 | 扫描完成，但规则加载/校验/编译有错误，结果不完整 |
+
+CLI 在库 API 之上做了两件事：
+
+- 对 gzip 报文自动解压（整份压缩或只压缩了 body），解压情况写在输出的 `notes` 里
+- stdout 固定 UTF-8，中文规则描述不会乱码
+
+仓库内还带了一个 MCode skill（`skills/respcheck/`），教 AI agent 按渗透测试口径使用本工具做报文审计。
 
 ## 规则格式
 
